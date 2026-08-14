@@ -36,30 +36,32 @@ function copyAssets() {
 
 /**
  * Bundle hook scripts (TypeScript) to dist/hooks via esbuild.
- * Produces a self-contained CJS file with shebang for Claude Code to execute.
+ * Produces self-contained CJS files with shebang for each CLI to execute.
+ * Discovers every server/src/providers/hook/<id>/hooks/<id>-hook.ts automatically
+ * (one entry per provider), so adding a new provider doesn't require touching
+ * this build script.
  */
 function buildHooks() {
-  const entry = path.join(
-    __dirname,
-    'server',
-    'src',
-    'providers',
-    'hook',
-    'claude',
-    'hooks',
-    'claude-hook.ts',
-  );
-  if (!fs.existsSync(entry)) return;
-  require('esbuild').buildSync({
-    entryPoints: [entry],
-    bundle: true,
-    platform: 'node',
-    target: 'node18',
-    format: 'cjs',
-    outdir: path.join(__dirname, 'dist', 'hooks'),
-    banner: { js: '#!/usr/bin/env node' },
-  });
-  console.log('✓ Built hooks/ → dist/hooks/');
+  const hooksRoot = path.join(__dirname, 'server', 'src', 'providers', 'hook');
+  if (!fs.existsSync(hooksRoot)) return;
+  const outDir = path.join(__dirname, 'dist', 'hooks');
+  const esbuildLib = require('esbuild');
+  let count = 0;
+  for (const providerId of fs.readdirSync(hooksRoot)) {
+    const entry = path.join(hooksRoot, providerId, 'hooks', `${providerId}-hook.ts`);
+    if (!fs.existsSync(entry)) continue;
+    esbuildLib.buildSync({
+      entryPoints: [entry],
+      bundle: true,
+      platform: 'node',
+      target: 'node18',
+      format: 'cjs',
+      outdir: outDir,
+      banner: { js: '#!/usr/bin/env node' },
+    });
+    count++;
+  }
+  console.log(`✓ Built ${count} hook script(s) → dist/hooks/`);
 }
 
 /**

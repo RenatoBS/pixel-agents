@@ -17,30 +17,47 @@ import type { AgentState } from './types.js';
 /** Empty set used as safe fallback when no HookProvider is registered. */
 const EMPTY_EXEMPT_TOOLS: ReadonlySet<string> = new Set();
 
-/** Hook provider: supplies formatToolStatus + team.extractTeamMetadataFromRecord.
- *  Registered once at startup via setHookProvider(). Functions below assume it's set. */
-let hookProvider: HookProvider | null = null;
+/** Registry of HookProviders (one per CLI), keyed by provider id. Populated once at
+ *  startup via setHookProviders(). */
+let hookProviders: ReadonlyMap<string, HookProvider> = new Map();
+
+/** Provider handling the transcript line currently being parsed. Set fresh at the
+ *  top of every processTranscriptLine() call (agent-scoped, since each agent may
+ *  belong to a different provider) before any helper below reads it -- parsing is
+ *  fully synchronous (including the nested processProgressRecord() call), so this
+ *  is never read stale across calls. */
+let currentProvider: HookProvider | undefined;
+
+/** Register the bundled HookProviders (Claude, Cursor, Codex, ...), keyed by id. */
+export function setHookProviders(providers: ReadonlyMap<string, HookProvider>): void {
+  hookProviders = providers;
+}
+
+/** Resolve a provider by id, falling back to the first-registered provider (Claude)
+ *  for agents created before providerId was populated, or an unrecognized id. */
+function resolveProvider(providerId?: string): HookProvider | undefined {
+  if (providerId) {
+    const p = hookProviders.get(providerId);
+    if (p) return p;
+  }
+  return hookProviders.values().next().value;
+}
 
 /** Permission-exempt tools come from the active provider. Fail-open if unset. */
 function exemptTools(): ReadonlySet<string> {
-  return hookProvider?.permissionExemptTools ?? EMPTY_EXEMPT_TOOLS;
+  return currentProvider?.permissionExemptTools ?? EMPTY_EXEMPT_TOOLS;
 }
 
 /** Whether the given tool name spawns a sub-agent according to the active provider. */
 function isSubagentTool(toolName: string | null | undefined): boolean {
-  if (!toolName || !hookProvider) return false;
-  return hookProvider.subagentToolNames.has(toolName);
+  if (!toolName || !currentProvider) return false;
+  return currentProvider.subagentToolNames.has(toolName);
 }
 
-/** Register the HookProvider that owns CLI-specific formatting and team metadata extraction. */
-export function setHookProvider(provider: HookProvider): void {
-  hookProvider = provider;
-}
-
-/** The registered provider, for modules that need it outside line parsing
- *  (fileWatcher seeds context gauges before any line has been read). */
-export function getHookProvider(): HookProvider | null {
-  return hookProvider;
+/** Resolve a provider by id (or the default), for modules that need it outside line
+ *  parsing (fileWatcher seeds context gauges before any line has been read). */
+export function getHookProvider(providerId?: string): HookProvider | undefined {
+  return resolveProvider(providerId);
 }
 
 /** Called when a lead's tool_result reports an async agent launch. The host
@@ -84,10 +101,10 @@ export function setTeamSwitchCallback(
   teamSwitchCallback = cb;
 }
 
-/** Format a tool status line. Delegates to the active HookProvider's formatToolStatus.
- *  Invariant: a provider is registered before any transcript lines are parsed. */
+/** Format a tool status line. Delegates to the current line's HookProvider
+ *  (see currentProvider above). */
 export function formatToolStatus(toolName: string, input: Record<string, unknown>): string {
-  return hookProvider?.formatToolStatus(toolName, input) ?? `Using ${toolName}`;
+  return currentProvider?.formatToolStatus(toolName, input) ?? `Using ${toolName}`;
 }
 
 export function processTranscriptLine(
@@ -101,13 +118,79 @@ export function processTranscriptLine(
   if (!agent) return;
   agent.lastDataAt = Date.now();
   agent.linesProcessed++;
+  currentProvider = resolveProvider(agent.providerId);
   try {
     const record = JSON.parse(line);
+
+    // Codex transcript normalization: Codex's rollout format writes lines shaped
+    // `{ timestamp, type: 'response_item'|'event_msg'|..., payload: {...} }` instead of
+    // Claude's flat `{type, message:{content}}` shape, and pairs tool calls/results by
+    // `call_id` instead of Claude's `id`/`tool_use_id`. Map the payload variants we care
+    // about into the Claude shape the rest of this function already understands (using
+    // call_id as both the tool_use id and the tool_result's tool_use_id, so the existing
+    // pairing logic below works unchanged). Everything else (token_count, reasoning,
+    // patch_apply_end, developer messages, session_meta, ...) has no visualization
+    // signal and is marked 'codex-ignored' so it falls through as a harmless no-op.
+    const isCodexEnvelope =
+      (record.type === 'response_item' || record.type === 'event_msg') &&
+      record.payload &&
+      typeof record.payload === 'object';
+    if (isCodexEnvelope) {
+      const payload = record.payload as Record<string, unknown>;
+      const ptype = payload.type;
+      if (ptype === 'message' && payload.role !== 'developer') {
+        const blocks = Array.isArray(payload.content) ? payload.content : [];
+        const text = blocks
+          .map((b: Record<string, unknown>) =>
+            b && typeof b.text === 'string' ? (b.text as string) : '',
+          )
+          .join('');
+        record.type = payload.role === 'user' ? 'user' : 'assistant';
+        record.message = { content: text };
+      } else if (ptype === 'function_call' || ptype === 'custom_tool_call') {
+        const callId =
+          typeof payload.call_id === 'string'
+            ? payload.call_id
+            : `codex-${agentId}-${agent.linesProcessed}`;
+        let input: unknown = {};
+        if (ptype === 'function_call' && typeof payload.arguments === 'string') {
+          try {
+            input = JSON.parse(payload.arguments);
+          } catch {
+            input = {};
+          }
+        } else if (ptype === 'custom_tool_call') {
+          // apply_patch's `input` is the raw patch text, not JSON -- the codex
+          // provider's formatToolStatus knows how to pull a file path out of it.
+          input = payload.input;
+        }
+        record.type = 'assistant';
+        record.message = {
+          content: [{ type: 'tool_use', id: callId, name: payload.name, input }],
+        };
+      } else if (ptype === 'function_call_output' || ptype === 'custom_tool_call_output') {
+        record.type = 'user';
+        record.message = {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: typeof payload.call_id === 'string' ? payload.call_id : '',
+            },
+          ],
+        };
+      } else if (ptype === 'task_complete') {
+        // Codex's turn-end signal, equivalent to Claude's system/turn_duration.
+        record.type = 'system';
+        record.subtype = 'turn_duration';
+      } else {
+        record.type = 'codex-ignored';
+      }
+    }
 
     // -- Agent Teams: extract team metadata via the active provider --
     // The provider reads its CLI's own field names (Claude: record.teamName + record.agentName).
     // Other CLIs would implement this differently or not at all.
-    const teamMeta = hookProvider?.team?.extractTeamMetadataFromRecord(record);
+    const teamMeta = currentProvider?.team?.extractTeamMetadataFromRecord(record);
     if (teamMeta?.teamName && teamMeta.teamName !== agent.teamName) {
       agent.teamName = teamMeta.teamName;
       agent.teamNameFromTags = true;
@@ -133,7 +216,7 @@ export function processTranscriptLine(
     }
 
     // -- Context window usage (drives every agent's context gauge) --
-    updateContextUsage(agentId, agent, agents, record, hookProvider);
+    updateContextUsage(agentId, agent, agents, record, currentProvider);
 
     // Resilient content extraction: support both record.message.content and record.content
     // Claude Code may change the JSONL structure across versions
@@ -170,7 +253,7 @@ export function processTranscriptLine(
             // Detect tmux vs inline team mode from the team provider's spawn predicate.
             if (
               agent.teamName &&
-              hookProvider?.team?.isTeammateSpawnCall(toolName, block.input ?? {}) &&
+              currentProvider?.team?.isTeammateSpawnCall(toolName, block.input ?? {}) &&
               !agent.teamUsesTmux
             ) {
               agent.teamUsesTmux = true;
@@ -277,7 +360,7 @@ export function processTranscriptLine(
               // then falls through to normal tool-done handling -- the teammate
               // character replaces the transient Subtask one.
               const teammateSpawn = completedToolName
-                ? hookProvider?.team?.extractTeammateSpawnFromToolResult?.(
+                ? currentProvider?.team?.extractTeammateSpawnFromToolResult?.(
                     completedToolName,
                     block.content,
                   )
@@ -518,8 +601,20 @@ export function processTranscriptLine(
     } else if (record.type && !agent.seenUnknownRecordTypes.has(record.type)) {
       // Log first occurrence of unrecognized record types to help diagnose issues
       // where Claude Code changes JSONL format. Known types we intentionally skip:
-      // file-history-snapshot, queue-operation (non-enqueue), etc.
-      const knownSkippableTypes = new Set(['file-history-snapshot', 'system', 'queue-operation']);
+      // file-history-snapshot, queue-operation (non-enqueue), etc. Also covers Codex's
+      // outer envelope types that never carry a visualization signal (session_meta,
+      // turn_context, compacted, world_state) and the 'codex-ignored' sentinel set by
+      // the Codex normalization block above for payload variants we don't act on.
+      const knownSkippableTypes = new Set([
+        'file-history-snapshot',
+        'system',
+        'queue-operation',
+        'session_meta',
+        'turn_context',
+        'compacted',
+        'world_state',
+        'codex-ignored',
+      ]);
       if (!knownSkippableTypes.has(record.type)) {
         agent.seenUnknownRecordTypes.add(record.type);
         if (debug) {

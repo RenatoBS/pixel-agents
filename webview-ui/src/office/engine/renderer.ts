@@ -34,6 +34,13 @@ import {
   HEADLESS_CHARACTER_ALPHA,
   HOVERED_OUTLINE_ALPHA,
   OUTLINE_Z_SORT_OFFSET,
+  PROVIDER_BADGE_CLAUDE_BG,
+  PROVIDER_BADGE_CODEX_BG,
+  PROVIDER_BADGE_CURSOR_BG,
+  PROVIDER_BADGE_DEFAULT_BG,
+  PROVIDER_BADGE_FG,
+  PROVIDER_BADGE_SHADOW,
+  PROVIDER_BADGE_SIZE_SPRITE_PX,
   ROTATE_BUTTON_BG,
   SEAT_AVAILABLE_COLOR,
   SEAT_BUSY_COLOR,
@@ -346,6 +353,46 @@ interface ZDrawable {
   draw: (ctx: CanvasRenderingContext2D) => void;
 }
 
+// ── Provider badge ──────────────────────────────────────────────
+//
+// Small colored square with a letter, drawn on the top-right corner of a
+// character's sprite so users can tell which CLI spawned it apart at a glance.
+// Claude, Cursor, and Codex all start with "C", so the letters below are picked
+// to stay visually distinct rather than using each provider's first letter
+// (which would collide). Uses integer device pixels (zoom-multiplied) to stay
+// pixel-perfect, matching the rest of this renderer.
+
+const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
+  claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'C' },
+  cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'U' },
+  codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'X' },
+};
+
+function drawProviderBadge(
+  ctx: CanvasRenderingContext2D,
+  providerId: string,
+  x: number,
+  y: number,
+  zoom: number,
+): void {
+  const style = PROVIDER_BADGE_STYLES[providerId] ?? {
+    bg: PROVIDER_BADGE_DEFAULT_BG,
+    letter: providerId.charAt(0).toUpperCase(),
+  };
+  const size = zoom * PROVIDER_BADGE_SIZE_SPRITE_PX;
+  ctx.save();
+  ctx.fillStyle = style.bg;
+  ctx.fillRect(x, y, size, size);
+  ctx.fillStyle = PROVIDER_BADGE_SHADOW;
+  ctx.fillRect(x, y + size - zoom, size, zoom);
+  ctx.fillStyle = PROVIDER_BADGE_FG;
+  ctx.font = `bold ${Math.max(zoom * 4, 8)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(style.letter, x + size / 2, y + size / 2 + zoom * 0.2);
+  ctx.restore();
+}
+
 /** @internal */
 export function renderScene(
   ctx: CanvasRenderingContext2D,
@@ -457,6 +504,20 @@ export function renderScene(
         c.restore();
       },
     });
+
+    // Provider badge overlay (top-right corner of the sprite). Only drawn for
+    // agents with a non-default providerId so the default Claude flow stays clean.
+    if (ch.providerId && ch.providerId !== 'claude') {
+      const badgeDrawX = drawX + cached.width - zoom * PROVIDER_BADGE_SIZE_SPRITE_PX;
+      const badgeDrawY = drawY + zoom * 2;
+      const badgeProviderId = ch.providerId;
+      drawables.push({
+        zY: charZY + 0.5, // just in front of the character body
+        draw: (c) => {
+          drawProviderBadge(c, badgeProviderId, badgeDrawX, badgeDrawY, zoom);
+        },
+      });
+    }
   }
 
   // ── Pets ──────────────────────────────────────────────

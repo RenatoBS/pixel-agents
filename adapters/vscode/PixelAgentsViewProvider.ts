@@ -34,7 +34,12 @@ import {
   writeLayoutToFile,
 } from '../../server/src/layoutPersistence.js';
 import { PathSet } from '../../server/src/pathKey.js';
-import { claudeProvider, copyHookScript } from '../../server/src/providers/index.js';
+import {
+  bundledProviders,
+  claudeProvider,
+  installAllHooks,
+  uninstallAllHooks,
+} from '../../server/src/providers/index.js';
 import { PixelAgentsServer } from '../../server/src/server.js';
 import {
   getProjectDirPath,
@@ -118,6 +123,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         hooksOnly: agent.hooksOnly || undefined,
         palette: agent.palette,
         hueShift: agent.hueShift,
+        providerId: agent.providerId,
       });
     });
     this.store.on('agentRemoved', (id) => {
@@ -164,7 +170,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     });
 
     // Create shared runtime (owns timer Maps, scanners, hook handler, dismissal tracker)
-    this.runtime = new AgentRuntime(this.store, claudeProvider);
+    this.runtime = new AgentRuntime(this.store, bundledProviders);
 
     this.initServer();
   }
@@ -211,10 +217,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         const hooksEnabled = this.adapter.getSetting<boolean>(GLOBAL_KEY_HOOKS_ENABLED, true);
         this.runtime.hooksEnabled.current = hooksEnabled;
         if (hooksEnabled) {
-          void claudeProvider.installHooks(`http://127.0.0.1:${config.port}`, config.token);
-          if (!copyHookScript(this.context.extensionPath)) {
-            console.warn('[Pixel Agents] Hook script not copied, hooks may not fire');
-          }
+          void installAllHooks(
+            `http://127.0.0.1:${config.port}`,
+            config.token,
+            this.context.extensionPath,
+          );
         }
         console.log(`[Pixel Agents] Server: ready on port ${config.port}`);
       })
@@ -251,6 +258,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           () => this.store.persist(),
           message.folderPath as string | undefined,
           message.bypassPermissions as boolean | undefined,
+          undefined,
+          message.providerId as string | undefined,
         );
         // Register newly created agent(s) with hook handler
         for (const [id, agent] of this.store) {
@@ -304,18 +313,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         this.runtime.hooksEnabled.current = enabled;
         if (enabled) {
           const serverConfig = this.pixelAgentsServer?.getConfig();
-          void claudeProvider.installHooks(
+          void installAllHooks(
             serverConfig ? `http://127.0.0.1:${serverConfig.port}` : '',
             serverConfig?.token ?? '',
+            this.context.extensionPath,
           );
-          const copied = copyHookScript(this.context.extensionPath);
-          console.log(
-            copied
-              ? '[Pixel Agents] Hooks enabled by user'
-              : '[Pixel Agents] Hooks NOT fully enabled, hook script missing',
-          );
+          console.log('[Pixel Agents] Hooks enabled by user');
         } else {
-          void claudeProvider.uninstallHooks();
+          void uninstallAllHooks();
           console.log('[Pixel Agents] Hooks disabled by user');
         }
       } else if (message.type === 'setHooksInfoShown') {
@@ -340,12 +345,16 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           this.globalDismissedFiles.clear();
         } else {
           // Remove all external agents not from the current workspace folders.
-          // PathSet: an agent adopted via hooks carries Claude's spelling of the
-          // project dir, which differs from VS Code's by drive-letter case on Windows.
+          // PathSet: an agent adopted via hooks carries the CLI's own spelling of
+          // the project dir, which differs from VS Code's by drive-letter case on
+          // Windows. One dir per bundled provider per folder, so a Cursor/Codex
+          // agent in the workspace isn't mistaken for a global one and removed.
           const workspaceDirs = new PathSet();
           for (const folder of vscode.workspace.workspaceFolders ?? []) {
-            const dir = getProjectDirPath(folder.uri.fsPath);
-            if (dir) workspaceDirs.add(dir);
+            for (const provider of bundledProviders.values()) {
+              const dir = getProjectDirPath(folder.uri.fsPath, provider.id);
+              if (dir) workspaceDirs.add(dir);
+            }
           }
           const toRemove: number[] = [];
           for (const [id, agent] of this.store) {
@@ -502,27 +511,40 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           });
         }
 
-        // Ensure project scan runs even with no restored agents (to adopt external terminals)
-        const projectDir = getProjectDirPath();
+        // Ensure project scan runs even with no restored agents (to adopt external
+        // terminals) -- one project dir per bundled provider, so isTrackedProjectDir()
+        // (which gates hook-driven external-session adoption, including the
+        // placeholder reconciliation for CLIs that generate their own session id)
+        // recognizes sessions from any of them, not just Claude.
         const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         console.log(`[Pixel Agents] Debug: Platform: ${process.platform}, arch: ${process.arch}`);
         console.log('[Extension] workspaceRoot:', workspaceRoot);
-        console.log('[Extension] projectDir:', projectDir);
-        this.runtime.startProjectScan(projectDir);
+        const scannedDirs = new Set<string>();
+        const scanAllProviderDirs = (cwd?: string): void => {
+          for (const provider of bundledProviders.values()) {
+            const dir = getProjectDirPath(cwd, provider.id);
+            console.log(`[Extension] projectDir (${provider.id}):`, dir);
+            if (scannedDirs.has(dir)) continue;
+            scannedDirs.add(dir);
+            this.runtime.startProjectScan(dir);
+          }
+        };
+        scanAllProviderDirs();
 
-        // Start external session scanning (detects VS Code extension panel sessions)
-        this.runtime.startExternalScanning(projectDir);
-
-        // In multi-root workspaces, also scan project dirs for all other folders
-        // so agents running in any workspace folder are discovered
+        // In multi-root workspaces, also scan project dirs (per provider) for all
+        // other folders so agents running in any workspace folder are discovered
         if (wsFolders && wsFolders.length > 1) {
           for (const folder of wsFolders) {
-            const folderProjectDir = getProjectDirPath(folder.uri.fsPath);
-            if (folderProjectDir && folderProjectDir !== projectDir) {
-              console.log(`[Pixel Agents] Registering additional project dir: ${folderProjectDir}`);
-              this.runtime.startProjectScan(folderProjectDir);
-            }
+            scanAllProviderDirs(folder.uri.fsPath);
           }
+        }
+
+        // Start external session scanning (detects VS Code extension panel sessions).
+        // startExternalScanning's own project-dir arg is vestigial (it scans every
+        // dir startProjectScan has registered above); any one call starts the timer.
+        const firstScannedDir = scannedDirs.values().next().value;
+        if (firstScannedDir) {
+          this.runtime.startExternalScanning(firstScannedDir);
         }
 
         this.runtime.startStaleCheck();

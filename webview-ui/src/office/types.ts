@@ -227,6 +227,9 @@ export interface Character {
    *  focus. Rendered translucent. Teammates and sub-agents are never headless —
    *  clicking them reaches their lead's / parent's terminal. */
   isHeadless?: boolean;
+  /** CLI that created this agent ('claude', 'cursor', 'codex', ...). Undefined for
+   *  legacy/unspecified agents, treated as 'claude' (drawn without a badge). */
+  providerId?: string;
 
   // -- Agent Teams --
   /** Team name this agent belongs to */

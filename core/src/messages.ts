@@ -74,6 +74,7 @@ export interface AgentCreated {
   isExternal?: boolean;
   palette?: number;
   hueShift?: number;
+  providerId?: string;
 }
 
 export interface AgentClosed {
@@ -91,6 +92,7 @@ export interface ExistingAgents {
   agents: number[];
   agentMeta: Record<string, AgentSeatMeta>;
   folderNames: Record<string, string>;
+  providerIds: Record<string, string>;
   externalAgents: Record<string, boolean>;
 }
 
@@ -307,6 +309,7 @@ export interface LaunchAgent {
   type: 'launchAgent';
   folderPath?: string;
   bypassPermissions?: boolean;
+  providerId?: string;
 }
 
 export interface FocusAgent {

@@ -102,6 +102,12 @@ export interface HookProvider {
   /** Terminal name prefix used when launching this CLI. Used by the extension to
    *  match VS Code terminals to agents for heuristic adoption. */
   readonly terminalNamePrefix?: string;
+  /** True when this CLI accepts a caller-chosen session id (Claude: `--session-id
+   *  <uuid>`), letting the launcher predict the transcript filename and poll for
+   *  it. False/undefined means the CLI generates its own id (Cursor, Codex) --
+   *  the launcher instead seeds a `pending-<providerId>-*` placeholder session id
+   *  and waits for the real one to arrive via the SessionStart hook. */
+  readonly usesCallerAssignedSessionId?: boolean;
 
   /** Context window, in tokens, for a model id this CLI reports in its
    *  transcripts. Transcripts state token usage but never the limit it counts
@@ -124,6 +130,13 @@ export interface HookProvider {
   readonly sessionFilePattern?: string;
   /** Parse one line of a transcript file into an AgentEvent. */
   parseTranscriptLine?(line: string): AgentEvent | null;
+  /** Resolve a known session id (from a SessionStart hook) to its transcript file
+   *  path, for providers whose SessionStart payload doesn't carry transcript_path
+   *  directly and whose session directories aren't keyed by workspace (e.g.
+   *  Codex's date-partitioned rollout files). Called by the runtime's generic
+   *  external-session-detected handler when the hook event itself didn't supply
+   *  a transcriptPath. Undefined = no such resolution is possible/needed. */
+  resolveTranscriptPath?(sessionId: string, cwd: string): string | undefined;
   /** Build CLI launch command for +Agent button. */
   buildLaunchCommand?(
     sessionId: string,

@@ -55,6 +55,9 @@ export const BUBBLE_FADE_DURATION_SEC = 0.5;
 export const BUBBLE_SITTING_OFFSET_PX = 10;
 export const BUBBLE_VERTICAL_OFFSET_PX = 24;
 export const FALLBACK_FLOOR_COLOR = '#808080';
+/** Small colored square + letter drawn on the top-right of a character's sprite to
+ *  show which CLI spawned it. Claude is the default provider and renders no badge. */
+export const PROVIDER_BADGE_SIZE_SPRITE_PX = 6;
 
 // ── Rendering - Overlay Colors (canvas, not CSS) ─────────────
 export const SEAT_OWN_COLOR = 'rgba(0, 127, 212, 0.35)';
@@ -75,6 +78,15 @@ export const BUTTON_ICON_COLOR = '#fff';
 export const CANVAS_FALLBACK_TILE_COLOR = '#444';
 export const CANVAS_ERROR_TILE_COLOR = '#FF00FF';
 export const WALL_COLOR = '#3A3A5C';
+// Provider badge colors. Claude, Cursor, and Codex all start with "C", so the
+// badge letters are picked to stay visually distinct rather than using each
+// name's first letter (which would collide) -- see PROVIDER_BADGE_STYLES.
+export const PROVIDER_BADGE_CLAUDE_BG = '#d97706';
+export const PROVIDER_BADGE_CURSOR_BG = '#7c3aed';
+export const PROVIDER_BADGE_CODEX_BG = '#10a37f';
+export const PROVIDER_BADGE_DEFAULT_BG = '#1f2937';
+export const PROVIDER_BADGE_FG = '#ffffff';
+export const PROVIDER_BADGE_SHADOW = 'rgba(0, 0, 0, 0.35)';
 
 // ── Camera ───────────────────────────────────────────────────
 export const CAMERA_FOLLOW_LERP = 0.1;

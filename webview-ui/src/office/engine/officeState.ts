@@ -412,6 +412,7 @@ export class OfficeState {
     skipSpawnEffect?: boolean,
     folderName?: string,
     nearAgentId?: number,
+    providerId?: string,
   ): void {
     if (this.characters.has(id)) return;
 
@@ -469,6 +470,9 @@ export class OfficeState {
 
     if (folderName) {
       ch.folderName = folderName;
+    }
+    if (providerId) {
+      ch.providerId = providerId;
     }
     if (!skipSpawnEffect) {
       ch.matrixEffect = 'spawn';

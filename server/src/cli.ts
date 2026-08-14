@@ -22,7 +22,7 @@ import type { AssetCache, ReloadAssetsSideEffect } from './clientMessageHandler.
 import { readConfig } from './configPersistence.js';
 import { MAX_PORT, MIN_PORT } from './constants.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
-import { claudeProvider, copyHookScript } from './providers/index.js';
+import { bundledProviders, installAllHooks, uninstallAllHooks } from './providers/index.js';
 import { PixelAgentsServer } from './server.js';
 
 // ── Argument parsing ──────────────────────────────────────────
@@ -115,7 +115,7 @@ async function main(): Promise<void> {
 
   try {
     // Create runtime first (before server.start, so we can pass it in)
-    const runtime = new AgentRuntime(store, claudeProvider);
+    const runtime = new AgentRuntime(store, bundledProviders);
 
     // Wire hook events: HTTP POST -> runtime -> hookEventHandler -> agents
     server.onHookEvent((providerId, event) => {
@@ -128,19 +128,13 @@ async function main(): Promise<void> {
     const onSetHooksEnabled = async (enabled: boolean): Promise<void> => {
       if (!currentConfig) return;
       if (enabled) {
-        await claudeProvider.installHooks(
+        await installAllHooks(
           `http://127.0.0.1:${currentConfig.port}`,
           currentConfig.token,
-        );
-        const copied = copyHookScript(packageRoot);
-        console.log(
-          copied
-            ? '[Pixel Agents] Hooks installed (user toggle)'
-            : '[Pixel Agents] Hooks NOT installed (user toggle), hook script missing',
+          packageRoot,
         );
       } else {
-        await claudeProvider.uninstallHooks();
-        console.log('[Pixel Agents] Hooks uninstalled (user toggle)');
+        await uninstallAllHooks();
       }
     };
 
@@ -200,27 +194,28 @@ async function main(): Promise<void> {
 
     // Install hooks on startup if the persisted setting says so
     if (runtime.hooksEnabled.current) {
-      try {
-        await claudeProvider.installHooks(`http://127.0.0.1:${config.port}`, config.token);
-        const copied = copyHookScript(packageRoot);
-        console.log(
-          copied
-            ? '[Pixel Agents] Hooks installed'
-            : '[Pixel Agents] Hooks NOT installed, hook script missing',
-        );
-      } catch (err) {
-        console.error('[Pixel Agents] Failed to install hooks:', err);
-      }
+      await installAllHooks(`http://127.0.0.1:${config.port}`, config.token, packageRoot);
     }
 
-    // Start scanning for external sessions (Claude running in user's terminal)
+    // Start scanning for external sessions (Claude/Cursor/Codex running in the
+    // user's terminal) -- one project dir per bundled provider, so
+    // isTrackedProjectDir() (which gates hook-driven external-session adoption,
+    // including the placeholder reconciliation for CLIs that generate their own
+    // session id) recognizes sessions from any of them, not just Claude.
+    // startExternalScanning's own project-dir arg is vestigial (it scans every
+    // dir startProjectScan has registered); any one call starts the shared timer.
     const cwd = process.cwd();
-    const dirs = claudeProvider.getSessionDirs?.(cwd);
-    if (dirs && dirs[0]) {
-      const projectDir = dirs[0];
-      console.log(`[Pixel Agents] Scanning project dir: ${projectDir}`);
-      runtime.startProjectScan(projectDir);
-      runtime.startExternalScanning(projectDir);
+    let firstProjectDir: string | undefined;
+    for (const provider of bundledProviders.values()) {
+      const dirs = provider.getSessionDirs?.(cwd);
+      if (dirs && dirs[0]) {
+        console.log(`[Pixel Agents] Scanning project dir (${provider.id}): ${dirs[0]}`);
+        runtime.startProjectScan(dirs[0]);
+        firstProjectDir ??= dirs[0];
+      }
+    }
+    if (firstProjectDir) {
+      runtime.startExternalScanning(firstProjectDir);
       runtime.startStaleCheck();
     }
 

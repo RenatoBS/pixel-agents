@@ -31,7 +31,7 @@
     "LICENSE",
     "dist/cli.js",
     "dist/extension.js",
-    "dist/hooks/claude-hook.js",
+    "dist/hooks/*.js",
     "dist/assets/",
     "dist/webview/",
     "icon.png"

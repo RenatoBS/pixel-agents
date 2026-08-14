@@ -4,7 +4,7 @@ import { AgentStateStore } from '../src/agentStateStore.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import {
   processTranscriptLine,
-  setHookProvider,
+  setHookProviders,
   setTeamSwitchCallback,
 } from '../src/transcriptParser.js';
 import type { AgentState } from '../src/types.js';
@@ -63,7 +63,7 @@ describe('transcriptParser: teammate spawn results (new-harness implicit teams)'
   const permissionTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
   beforeEach(() => {
-    setHookProvider(claudeProvider);
+    setHookProviders(new Map([[claudeProvider.id, claudeProvider]]));
     agents = new AgentStateStore();
     agent = createTestAgent();
     agents.set(1, agent);

@@ -1,15 +1,84 @@
 /**
- * Provider registry: re-exports all bundled providers.
+ * Provider registry: re-exports all bundled providers, plus shared helpers for
+ * operating on all of them at once (install/uninstall hooks).
  *
  * Adding a new CLI provider:
  *   1. Create `server/src/providers/hook/<cli>/<cli>.ts` implementing HookProvider.
  *      (File-based and stream-based provider types will land when the first such
  *       provider ships.)
- *   2. Add an export line below.
+ *   2. Add an export line below, and add it to `bundledProviders`.
  *
  * The adapter (VS Code extension, standalone CLI, etc.) imports from here rather
  * than reaching into each provider directory directly.
  */
 
-export { claudeProvider } from './hook/claude/claude.js';
-export { copyHookScript } from './hook/claude/claudeHookInstaller.js';
+import type { HookProvider } from '../../../core/src/provider.js';
+import { claudeProvider } from './hook/claude/claude.js';
+import { copyHookScript as copyClaudeHookScript } from './hook/claude/claudeHookInstaller.js';
+import { codexProvider } from './hook/codex/codex.js';
+import { copyHookScript as copyCodexHookScript } from './hook/codex/codexHookInstaller.js';
+import { cursorProvider } from './hook/cursor/cursor.js';
+import { copyHookScript as copyCursorHookScript } from './hook/cursor/cursorHookInstaller.js';
+
+export {
+  claudeProvider,
+  codexProvider,
+  copyClaudeHookScript,
+  copyCodexHookScript,
+  copyCursorHookScript,
+  cursorProvider,
+};
+
+/** Every bundled HookProvider, keyed by id. Pass to `new AgentRuntime(store,
+ *  bundledProviders)` so hook events and external-session adoption work for any
+ *  of them, not just Claude. */
+export const bundledProviders: ReadonlyMap<string, HookProvider> = new Map([
+  [claudeProvider.id, claudeProvider],
+  [cursorProvider.id, cursorProvider],
+  [codexProvider.id, codexProvider],
+]);
+
+/** Copy-hook-script function for each bundled provider, keyed by id -- same
+ *  order/keys as bundledProviders. */
+const copyHookScripts: ReadonlyMap<string, (root: string) => boolean> = new Map([
+  [claudeProvider.id, copyClaudeHookScript],
+  [cursorProvider.id, copyCursorHookScript],
+  [codexProvider.id, copyCodexHookScript],
+]);
+
+/** Install hooks + copy hook scripts for every bundled provider. Best-effort per
+ *  provider -- one provider's install failure never blocks the others. `root` is
+ *  the extension path (VS Code) or package root (standalone CLI) that hook
+ *  scripts are copied from (`<root>/dist/hooks/<id>-hook.js`). */
+export async function installAllHooks(
+  serverUrl: string,
+  authToken: string,
+  root: string,
+): Promise<void> {
+  for (const provider of bundledProviders.values()) {
+    try {
+      await provider.installHooks(serverUrl, authToken);
+      const copyScript = copyHookScripts.get(provider.id);
+      const copied = copyScript ? copyScript(root) : false;
+      console.log(
+        copied
+          ? `[Pixel Agents] Hooks installed (${provider.id})`
+          : `[Pixel Agents] Hooks NOT installed (${provider.id}), hook script missing`,
+      );
+    } catch (err) {
+      console.error(`[Pixel Agents] Failed to install hooks (${provider.id}):`, err);
+    }
+  }
+}
+
+/** Uninstall hooks for every bundled provider. Best-effort per provider. */
+export async function uninstallAllHooks(): Promise<void> {
+  for (const provider of bundledProviders.values()) {
+    try {
+      await provider.uninstallHooks();
+      console.log(`[Pixel Agents] Hooks uninstalled (${provider.id})`);
+    } catch (err) {
+      console.error(`[Pixel Agents] Failed to uninstall hooks (${provider.id}):`, err);
+    }
+  }
+}

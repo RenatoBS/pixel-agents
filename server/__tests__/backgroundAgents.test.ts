@@ -8,7 +8,7 @@ import { AgentRuntime } from '../src/agentRuntime.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import {
   scanForBackgroundAgentFiles,
-  setHookProvider as setFileWatcherHookProvider,
+  setHookProviders as setFileWatcherHookProviders,
   setSubagentWatch,
   setTeamProvider,
 } from '../src/fileWatcher.js';
@@ -19,7 +19,7 @@ import {
   processTranscriptLine,
   setBackgroundAgentCompletedCallback,
   setBackgroundAgentDetectedCallback,
-  setHookProvider,
+  setHookProviders,
 } from '../src/transcriptParser.js';
 import type { AgentState } from '../src/types.js';
 
@@ -210,8 +210,8 @@ describe('background spawns (teams OFF) classified by sidecar name', () => {
 
   beforeEach(() => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pixel-agents-bg-'));
-    setHookProvider(claudeProvider);
-    setFileWatcherHookProvider(claudeProvider);
+    setHookProviders(new Map([[claudeProvider.id, claudeProvider]]));
+    setFileWatcherHookProviders(new Map([[claudeProvider.id, claudeProvider]]));
     setTeamProvider(claudeTeamProvider);
     agents = new AgentStateStore();
     watch = new SubagentWatch(agents);
@@ -665,7 +665,7 @@ describe('background spawn persistence & derived team lifecycle', () => {
 
   it('drops the LEAD badge when the last teammate leaves', () => {
     const store = new AgentStateStore();
-    const runtime = new AgentRuntime(store, claudeProvider);
+    const runtime = new AgentRuntime(store, new Map([[claudeProvider.id, claudeProvider]]));
     try {
       const lead = createLeadAgent('/tmp/proj');
       lead.isTeamLead = true;
@@ -693,7 +693,7 @@ describe('background spawn persistence & derived team lifecycle', () => {
 
   it('keeps the LEAD badge while other teammates remain', () => {
     const store = new AgentStateStore();
-    const runtime = new AgentRuntime(store, claudeProvider);
+    const runtime = new AgentRuntime(store, new Map([[claudeProvider.id, claudeProvider]]));
     try {
       const lead = createLeadAgent('/tmp/proj');
       lead.isTeamLead = true;
@@ -751,7 +751,7 @@ describe('background spawn persistence & derived team lifecycle', () => {
 
     const store = new AgentStateStore();
     store.setAdapter(adapter);
-    const runtime = new AgentRuntime(store, claudeProvider);
+    const runtime = new AgentRuntime(store, new Map([[claudeProvider.id, claudeProvider]]));
     try {
       runtime.restoreExternalAgents();
 

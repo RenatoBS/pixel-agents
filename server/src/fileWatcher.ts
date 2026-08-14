@@ -112,7 +112,7 @@ export function startFileWatching(
   // Every watched agent passes through here, so this is the one place that can
   // give an agent adopted or restored mid-session a context gauge without
   // replaying its whole transcript.
-  seedContextUsage(agentId, agents, getHookProvider());
+  seedContextUsage(agentId, agents, getHookProvider(agents.get(agentId)?.providerId));
 
   // Single polling approach: reliable on all platforms (macOS, Linux, WSL2, Windows).
   // Previously used triple-redundant fs.watch + fs.watchFile + setInterval, but
@@ -403,10 +403,11 @@ export function scanForNewJsonlFiles(
     // Cast to vscode.Terminal because the adapter returns the real object at runtime;
     // the TerminalHandle type is the minimal interface for the adapter contract.
     const activeTerminal = terminalAdapter?.activeTerminal() as vscode.Terminal | undefined;
+    const defaultProvider = getFileWatcherHookProvider();
     if (
       activeTerminal &&
-      hookProvider?.terminalNamePrefix &&
-      activeTerminal.name.startsWith(hookProvider.terminalNamePrefix)
+      defaultProvider?.terminalNamePrefix &&
+      activeTerminal.name.startsWith(defaultProvider.terminalNamePrefix)
     ) {
       let owned = false;
       for (const agent of agents.values()) {
@@ -436,8 +437,8 @@ export function scanForNewJsonlFiles(
         // pre-existing shells ("zsh", "bash") for /clear files.
         for (const terminal of (terminalAdapter?.allTerminals() ?? []) as vscode.Terminal[]) {
           if (
-            !hookProvider?.terminalNamePrefix ||
-            !terminal.name.startsWith(hookProvider.terminalNamePrefix)
+            !defaultProvider?.terminalNamePrefix ||
+            !terminal.name.startsWith(defaultProvider.terminalNamePrefix)
           )
             continue;
           let owned = false;
@@ -566,9 +567,27 @@ let teammateRemovalCallback: ((teammateAgentId: number) => void) | null = null;
  *  by the time they're called. */
 let teamProvider: TeamProvider | null = null;
 
-/** Hook provider: supplies non-team capabilities fileWatcher needs (all-session
- *  roots for global discovery, launch command, etc.). Set once at startup. */
-let hookProvider: HookProvider | null = null;
+/** Registry of HookProviders (one per CLI), keyed by provider id. Supplies non-team
+ *  capabilities fileWatcher needs (terminal name matching, all-session roots for
+ *  global discovery, etc.). Set once at startup via setHookProviders(). */
+let hookProviders: ReadonlyMap<string, HookProvider> = new Map();
+
+/** Resolve a provider by id, falling back to the first-registered provider (Claude).
+ *  NOTE: the heuristic-mode scanners below (scanForNewJsonlFiles's terminal-name
+ *  matching, scanGlobalProjectDirs's root traversal) only support the single
+ *  default provider's shape today -- Cursor/Codex's session layouts don't fit
+ *  the "one flat dir of transcripts per workspace" model these scanners assume,
+ *  and hooks (which ARE fully multi-provider, see hookEventHandler.ts) are on by
+ *  default and are the primary path for every bundled provider, so this is a
+ *  deliberate scope cut rather than an oversight. Agent-scoped call sites (e.g.
+ *  liveSpawnToolIds) resolve correctly via the agent's own providerId. */
+function getFileWatcherHookProvider(providerId?: string): HookProvider | undefined {
+  if (providerId) {
+    const p = hookProviders.get(providerId);
+    if (p) return p;
+  }
+  return hookProviders.values().next().value;
+}
 
 /** Register the callback used to remove teammates detected as dismissed via team config polling. */
 export function setTeammateRemovalCallback(cb: (teammateAgentId: number) => void): void {
@@ -602,9 +621,9 @@ export function setSubagentWatch(watch: SubagentWatch | null): void {
   subagentWatch = watch;
 }
 
-/** Register the active HookProvider for non-team capabilities (session roots, etc.). */
-export function setHookProvider(provider: HookProvider): void {
-  hookProvider = provider;
+/** Register the bundled HookProviders (Claude, Cursor, Codex, ...), keyed by id. */
+export function setHookProviders(providers: ReadonlyMap<string, HookProvider>): void {
+  hookProviders = providers;
 }
 
 /**
@@ -792,9 +811,10 @@ export function scanForTeammateFiles(
  *  of these belong to the background-agent flow, not teammate discovery. */
 function liveSpawnToolIds(lead: AgentState): Set<string> {
   const ids = new Set(lead.backgroundAgentToolIds);
+  const provider = getFileWatcherHookProvider(lead.providerId);
   for (const toolId of lead.activeToolIds) {
     const toolName = lead.activeToolNames.get(toolId);
-    if (toolName && hookProvider?.subagentToolNames.has(toolName)) {
+    if (toolName && provider?.subagentToolNames.has(toolName)) {
       ids.add(toolId);
     }
   }
@@ -1070,7 +1090,52 @@ export function adoptExternalSessionFromHook(
 
   persistAgents: () => void,
   onAgentCreated?: (agent: AgentState) => void,
+  providerId?: string,
 ): void {
+  // Reconcile with a placeholder agent from a just-launched terminal. Cursor/Codex
+  // don't support a caller-chosen session id (HookProvider.usesCallerAssignedSessionId
+  // is falsy for them), so launchNewTerminal seeds a temporary `pending-<providerId>-*`
+  // id and creates the character immediately; the CLI's own real session id only
+  // becomes known here, via the SessionStart hook. Without this check, the placeholder
+  // would sit inert forever (its fake id never matches another event again) while a
+  // *second*, real agent gets created below on every launch -- a visible duplicate
+  // character, and the real one wouldn't have a terminalRef either.
+  if (providerId) {
+    const marker = `pending-${providerId}-`;
+    const placeholder = [...agents.values()]
+      .filter((a) => !a.hookDelivered && a.sessionId.startsWith(marker))
+      .sort((a, b) => a.id - b.id)[0];
+    if (placeholder) {
+      placeholder.sessionId = sessionId;
+      placeholder.providerId = providerId;
+      placeholder.hookDelivered = true;
+      if (transcriptPath && !placeholder.jsonlFile) {
+        knownJsonlFiles.add(transcriptPath);
+        placeholder.jsonlFile = transcriptPath;
+        placeholder.fileOffset = 0; // session just started -- nothing meaningful to skip
+        placeholder.hooksOnly = undefined; // upgrade: real JSONL tailing now available
+        startFileWatching(
+          placeholder.id,
+          transcriptPath,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+        );
+        readNewLines(placeholder.id, agents, waitingTimers, permissionTimers);
+      }
+      persistAgents();
+      if (debug) {
+        console.log(
+          `[Pixel Agents] Hook: Agent ${placeholder.id} - reconciled placeholder session -> ${sessionId.slice(0, 8)}...`,
+        );
+      }
+      onAgentCreated?.(placeholder);
+      return;
+    }
+  }
+
   if (transcriptPath) {
     // File-based provider (Claude, Codex): adopt with JSONL file watching
     // Guard: don't adopt if file is already tracked by an agent
@@ -1109,11 +1174,14 @@ export function adoptExternalSessionFromHook(
     }
     if (adoptedAgent) {
       adoptedAgent.sessionId = sessionId;
+      adoptedAgent.providerId = providerId;
       adoptedAgent.hookDelivered = true;
       onAgentCreated?.(adoptedAgent);
     }
   } else {
-    // Hooks-only provider (OpenCode, Copilot): no transcript file, all state from hooks
+    // Hooks-only provider (OpenCode, Copilot, or Cursor/Codex when
+    // resolveTranscriptPath couldn't find the file yet): no transcript file, all
+    // state from hooks.
     const id = nextAgentIdRef.current++;
     const folderName = folderNameResolver?.({ cwd }) ?? (cwd ? path.basename(cwd) : undefined);
     const agent: AgentState = {
@@ -1136,6 +1204,7 @@ export function adoptExternalSessionFromHook(
       hadToolsInTurn: false,
       hookDelivered: true,
       hooksOnly: true,
+      providerId,
       lastDataAt: Date.now(),
       linesProcessed: 0,
       seenUnknownRecordTypes: new Set(),
@@ -1484,7 +1553,7 @@ function scanGlobalProjectDirs(
 
   persistAgents: () => void,
 ): void {
-  const roots = hookProvider?.getAllSessionRoots?.() ?? [];
+  const roots = getFileWatcherHookProvider()?.getAllSessionRoots?.() ?? [];
   if (roots.length === 0) return;
 
   const projectDirs: string[] = [];

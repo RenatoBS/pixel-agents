@@ -187,6 +187,9 @@ components:
         hueShift:
           type: integer
           description: Server-assigned hue shift in degrees (0-360).
+        providerId:
+          type: string
+          description: CLI that created this agent ('claude', 'cursor', 'codex', ...).
 
     AgentClosed:
       description: An agent has been removed from the office.
@@ -216,7 +219,7 @@ components:
         changes that the client missed. Includes seat/palette assignments.
       type: object
       additionalProperties: false
-      required: [type, agents, agentMeta, folderNames, externalAgents]
+      required: [type, agents, agentMeta, folderNames, externalAgents, providerIds]
       properties:
         type:
           const: existingAgents
@@ -232,6 +235,11 @@ components:
         folderNames:
           type: object
           description: Map of agent ID (string) to workspace folder name.
+          additionalProperties:
+            type: string
+        providerIds:
+          type: object
+          description: Map of agent ID (string) to the CLI that created it ('claude', 'cursor', 'codex', ...).
           additionalProperties:
             type: string
         externalAgents:
@@ -737,7 +745,7 @@ components:
           const: webviewReady
 
     LaunchAgent:
-      description: Launch a new Claude agent in a new terminal.
+      description: Launch a new agent (Claude, Cursor, Codex, ...) in a new terminal.
       type: object
       additionalProperties: false
       required: [type]
@@ -749,6 +757,9 @@ components:
           description: Workspace folder path (for multi-root workspaces).
         bypassPermissions:
           type: boolean
+        providerId:
+          type: string
+          description: Which CLI to launch ('claude', 'cursor', 'codex', ...). Defaults to 'claude' when omitted.
 
     FocusAgent:
       description: Focus an agent's terminal.

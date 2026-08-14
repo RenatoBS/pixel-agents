@@ -16,21 +16,28 @@ import {
 import { loadLayout } from '../../server/src/layoutPersistence.js';
 import { assignPaletteIfNeeded } from '../../server/src/paletteAssigner.js';
 import { CLAUDE_TERMINAL_NAME_PREFIX } from '../../server/src/providers/hook/claude/constants.js';
-import { claudeProvider } from '../../server/src/providers/index.js';
+import { bundledProviders, claudeProvider } from '../../server/src/providers/index.js';
 import { cancelPermissionTimer, cancelWaitingTimer } from '../../server/src/timerManager.js';
 import type { AgentState, PersistedAgent } from '../../server/src/types.js';
 
-export function getProjectDirPath(cwd?: string): string {
+/** Default provider id used when a caller doesn't specify one (e.g. auto-spawn,
+ *  or callers written before multi-provider support). */
+const DEFAULT_PROVIDER_ID = 'claude';
+
+export function getProjectDirPath(cwd?: string, providerId: string = DEFAULT_PROVIDER_ID): string {
   // Fall back to home directory when no workspace folder is open (common on Linux/macOS
   // when VS Code is launched without a folder). The provider's getSessionDirs already
   // implements the Windows case-insensitive fallback for drive-letter casing.
   const workspacePath = cwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-  const dirs = claudeProvider.getSessionDirs?.(workspacePath) ?? [];
+  const provider = bundledProviders.get(providerId) ?? claudeProvider;
+  const dirs = provider.getSessionDirs?.(workspacePath) ?? [];
   if (dirs.length === 0) {
-    throw new Error('claudeProvider.getSessionDirs returned no directories');
+    throw new Error(`${provider.id}Provider.getSessionDirs returned no directories`);
   }
   const projectDir = dirs[0];
-  console.log(`[Pixel Agents] Terminal: Project dir: ${workspacePath} → ${projectDir}`);
+  console.log(
+    `[Pixel Agents] Terminal: Project dir (${provider.id}): ${workspacePath} → ${projectDir}`,
+  );
   return projectDir;
 }
 
@@ -50,38 +57,50 @@ export async function launchNewTerminal(
   folderPath?: string,
   bypassPermissions?: boolean,
   suppressShow?: boolean,
+  providerId: string = DEFAULT_PROVIDER_ID,
 ): Promise<void> {
+  const provider = bundledProviders.get(providerId) ?? claudeProvider;
   const folders = vscode.workspace.workspaceFolders;
   // Use home directory as fallback cwd when no workspace is open (common on Linux/macOS).
   // This ensures the terminal starts in a predictable location that matches the project
-  // dir hash Claude Code will use for JSONL transcript files.
+  // dir hash the CLI will use for JSONL transcript files.
   const cwd = folderPath || folders?.[0]?.uri.fsPath || os.homedir();
   const isMultiRoot = !!(folders && folders.length > 1);
   const idx = nextTerminalIndexRef.current++;
   const terminal = vscode.window.createTerminal({
-    name: `${CLAUDE_TERMINAL_NAME_PREFIX} #${idx}`,
+    name: `${provider.terminalNamePrefix ?? CLAUDE_TERMINAL_NAME_PREFIX} #${idx}`,
     cwd,
   });
   // When suppressShow is set (auto-spawn + autoShowPanel), keep the panel view
-  // on Pixel Agents instead of switching to Terminal. Claude Code still runs
-  // via sendText below; user can click the character to focus the terminal via
+  // on Pixel Agents instead of switching to Terminal. The CLI still runs via
+  // sendText below; user can click the character to focus the terminal via
   // the existing focusAgent message handler.
   if (!suppressShow) {
     terminal.show();
   }
 
-  const sessionId = crypto.randomUUID();
-  const launch = claudeProvider.buildLaunchCommand?.(sessionId, cwd, { bypassPermissions });
+  // Cursor/Codex don't support a caller-chosen session id (usesCallerAssignedSessionId
+  // is falsy for them) -- they generate their own once they start, which we only learn
+  // via the SessionStart hook. Seed a temporary `pending-<providerId>-*` placeholder;
+  // the reconciliation logic in fileWatcher.adoptExternalSessionFromHook swaps it for
+  // the real id once that hook arrives, instead of spawning a second, duplicate agent.
+  const usesCallerAssignedSessionId = provider.usesCallerAssignedSessionId === true;
+  const sessionId = usesCallerAssignedSessionId
+    ? crypto.randomUUID()
+    : `pending-${providerId}-${crypto.randomUUID()}`;
+  const launch = provider.buildLaunchCommand?.(sessionId, cwd, { bypassPermissions });
   if (!launch) {
-    throw new Error('claudeProvider.buildLaunchCommand is not implemented');
+    throw new Error(`${provider.id}Provider.buildLaunchCommand is not implemented`);
   }
   terminal.sendText([launch.command, ...launch.args].join(' '));
 
-  const projectDir = getProjectDirPath(cwd);
+  const projectDir = getProjectDirPath(cwd, providerId);
 
-  // Pre-register expected JSONL file so project scan won't treat it as a /clear file
-  const expectedFile = path.join(projectDir, `${sessionId}.jsonl`);
-  knownJsonlFiles.add(expectedFile);
+  // For Claude we pre-register the expected JSONL file so the project scan won't
+  // treat it as a /clear file. Cursor/Codex's filename is unknown until the
+  // SessionStart hook resolves it -- skip pre-registration.
+  const expectedFile = usesCallerAssignedSessionId ? path.join(projectDir, `${sessionId}.jsonl`) : '';
+  if (expectedFile) knownJsonlFiles.add(expectedFile);
 
   // Create agent immediately (before JSONL file exists)
   const id = nextAgentIdRef.current++;
@@ -119,13 +138,23 @@ export async function launchNewTerminal(
     hookDelivered: false,
     contextTokens: 0,
     maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+    providerId,
+    // Cursor has no reliable JSONL-polling support yet; rely on hooks entirely.
+    // Codex *does* get real JSONL tailing once its session file is resolved (see
+    // the reconciliation logic in fileWatcher.adoptExternalSessionFromHook), so
+    // it isn't marked hooks-only here -- only agents whose CLI generates its own
+    // session id start this way, and get upgraded on reconciliation if a
+    // transcript is found.
+    hooksOnly: usesCallerAssignedSessionId ? undefined : true,
   };
 
   assignPaletteIfNeeded(agent, agents);
   agents.set(id, agent);
   activeAgentIdRef.current = id;
   persistAgents();
-  console.log(`[Pixel Agents] Terminal: Agent ${id} - created for terminal ${terminal.name}`);
+  console.log(
+    `[Pixel Agents] Terminal: Agent ${id} (${providerId}) - created for terminal ${terminal.name}`,
+  );
 
   ensureProjectScan(
     projectDir,
@@ -140,6 +169,11 @@ export async function launchNewTerminal(
     permissionTimers,
     persistAgents,
   );
+
+  // Cursor/Codex: skip JSONL polling entirely here -- we don't know the filename
+  // until the SessionStart hook resolves it (see fileWatcher.adoptExternalSessionFromHook).
+  // Hooks power visualization until that reconciliation happens.
+  if (!usesCallerAssignedSessionId) return;
 
   // Poll for the specific JSONL file to appear
   const createdAt = Date.now();
@@ -287,6 +321,7 @@ export function persistAgents(agents: AgentStateStore, adapter: StateAdapter): v
       jsonlFile: agent.jsonlFile,
       projectDir: agent.projectDir,
       folderName: agent.folderName,
+      providerId: agent.providerId,
       teamName: agent.teamName,
       agentName: agent.agentName,
       isTeamLead: agent.isTeamLead,
@@ -384,6 +419,10 @@ export function restoreAgents(
       hookDelivered: false,
       contextTokens: 0,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+      providerId: p.providerId ?? DEFAULT_PROVIDER_ID,
+      // Reflects reality directly rather than guessing from providerId: an agent
+      // with no transcript file to restore has no JSONL tailing regardless of CLI.
+      hooksOnly: p.jsonlFile ? undefined : true,
       teamName: p.teamName,
       agentName: p.agentName,
       // A named agent is a teammate; never restore it as a lead (guards against
@@ -537,15 +576,19 @@ export function sendExistingAgents(
   // Include persisted palette/seatId from separate key
   const agentMeta = adapter.loadSeats();
 
-  // Include folderName and isExternal per agent
+  // Include folderName, isExternal, and providerId per agent
   const folderNames: Record<number, string> = {};
   const externalAgents: Record<number, boolean> = {};
+  const providerIds: Record<number, string> = {};
   for (const [id, agent] of agents) {
     if (agent.folderName) {
       folderNames[id] = agent.folderName;
     }
     if (agent.isExternal) {
       externalAgents[id] = true;
+    }
+    if (agent.providerId) {
+      providerIds[id] = agent.providerId;
     }
   }
   console.log(
@@ -558,6 +601,7 @@ export function sendExistingAgents(
     agentMeta,
     folderNames,
     externalAgents,
+    providerIds,
   });
   // Note: sendCurrentAgentStatuses is called separately AFTER layoutLoaded
   // so that agentStatus/agentToolStart messages arrive after characters are created.

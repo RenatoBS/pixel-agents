@@ -294,6 +294,7 @@ export const claudeProvider: HookProvider = {
   subagentToolNames: new Set(['Task', 'Agent']),
   readingTools: new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']),
   terminalNamePrefix: CLAUDE_TERMINAL_NAME_PREFIX,
+  usesCallerAssignedSessionId: true,
   contextWindowForModel,
 
   getSessionDirs,

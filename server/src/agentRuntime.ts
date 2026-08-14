@@ -25,7 +25,7 @@ import {
   scanForTeammateFiles,
   setAgentRemovalCallback,
   setDismissalTracker,
-  setHookProvider as setFileWatcherHookProvider,
+  setHookProviders as setFileWatcherHookProviders,
   setSubagentWatch,
   setTeammateRegisterCallback,
   setTeammateRemovalCallback,
@@ -44,7 +44,7 @@ import { cancelPermissionTimer, cancelWaitingTimer } from './timerManager.js';
 import {
   setBackgroundAgentCompletedCallback,
   setBackgroundAgentDetectedCallback,
-  setHookProvider,
+  setHookProviders,
   setTeamSwitchCallback,
 } from './transcriptParser.js';
 import type { AgentState } from './types.js';
@@ -87,16 +87,21 @@ export class AgentRuntime {
 
   constructor(
     private readonly store: AgentStateStore,
-    provider: HookProvider,
+    providers: ReadonlyMap<string, HookProvider>,
   ) {
     // Wire module-level dependencies
     setDismissalTracker(this.dismissalTracker);
-    setHookProvider(provider);
-    setFileWatcherHookProvider(provider);
+    setHookProviders(providers);
+    setFileWatcherHookProviders(providers);
     this.subagentWatch = new SubagentWatch(store);
     setSubagentWatch(this.subagentWatch);
-    if (provider.team) {
-      setTeamProvider(provider.team);
+    // Agent Teams is Claude-only today; the first (and, in practice, only)
+    // registered provider with `.team` set wins. Providers without team support
+    // simply don't set HookProvider.team, so this loop is a no-op for them.
+    for (const provider of providers.values()) {
+      if (provider.team) {
+        setTeamProvider(provider.team);
+      }
     }
     setAgentRemovalCallback((id) => this.removeAgent(id));
     setTeammateRemovalCallback((id) => this.removeTeammate(id, 'team-config'));
@@ -146,22 +151,39 @@ export class AgentRuntime {
       store,
       this.waitingTimers,
       this.permissionTimers,
-      provider,
+      providers,
       new SessionRouter(),
       this.watchAllSessions,
     );
 
     // Wire hook lifecycle callbacks to shared agent operations
     this.hookEventHandler.setLifecycleCallbacks({
-      onExternalSessionDetected: (sessionId, transcriptPath, cwd) => {
-        const projectDir = transcriptPath ? path.dirname(transcriptPath) : cwd;
+      onExternalSessionDetected: (sessionId, transcriptPath, cwd, providerId) => {
+        const provider = providers.get(providerId);
+        // Some providers' SessionStart hook doesn't ship transcript_path directly
+        // (Cursor, Codex) -- ask the provider to resolve it from the session id
+        // now that we know it, before falling back to hooks-only adoption.
+        let resolvedTranscriptPath = transcriptPath;
+        if (!resolvedTranscriptPath && provider?.resolveTranscriptPath) {
+          resolvedTranscriptPath = provider.resolveTranscriptPath(sessionId, cwd);
+        }
+        // Derive the tracked-project-dir check from the provider's own
+        // getSessionDirs(cwd) rather than the transcript file's dirname: some
+        // providers nest session files one or more levels below their tracked
+        // project dir (e.g. Cursor's <projectDir>/<sessionId>/<sessionId>.jsonl),
+        // so "dirname(transcriptPath)" would never match what ensureProjectScan
+        // registered for that workspace.
+        const providerProjectDir = provider?.getSessionDirs?.(cwd)?.[0];
+        const projectDir =
+          providerProjectDir ?? (resolvedTranscriptPath ? path.dirname(resolvedTranscriptPath) : cwd);
         // Teammate session of a tracked lead? Attach it as a teammate character
         // instead of adopting a generic external agent -- and regardless of the
         // Watch All Sessions setting: tracking the lead is the opt-in for its
         // team. (Newer harnesses run every spawned agent as an independent
-        // top-level session that fires its own hooks.)
-        if (transcriptPath) {
-          const teamMeta = provider.team?.getTeamMetadataForSession(transcriptPath);
+        // top-level session that fires its own hooks.) Team support is Claude-only
+        // (provider.team is undefined for Cursor/Codex), so this is a no-op for them.
+        if (resolvedTranscriptPath) {
+          const teamMeta = provider?.team?.getTeamMetadataForSession(resolvedTranscriptPath);
           if (teamMeta?.teamName && teamMeta.agentName) {
             for (const [leadId, lead] of this.store) {
               if (lead.teamName !== teamMeta.teamName || lead.leadAgentId !== undefined) continue;
@@ -188,7 +210,7 @@ export class AgentRuntime {
             // fall through to normal external adoption and self-identify from
             // their record tags.
             for (const a of this.store.values()) {
-              if (pathsMatch(a.jsonlFile, transcriptPath)) return;
+              if (pathsMatch(a.jsonlFile, resolvedTranscriptPath)) return;
             }
           }
         }
@@ -201,7 +223,7 @@ export class AgentRuntime {
         }
         adoptExternalSessionFromHook(
           sessionId,
-          transcriptPath,
+          resolvedTranscriptPath,
           cwd,
           this.knownJsonlFiles,
           this.store.nextAgentId,
@@ -212,6 +234,7 @@ export class AgentRuntime {
           this.permissionTimers,
           () => this.store.persist(),
           (agent) => this.registerAgent(agent.sessionId, agent.id),
+          providerId,
         );
       },
       onSessionClear: (agentId, newSessionId, newTranscriptPath) => {
@@ -510,6 +533,7 @@ export class AgentRuntime {
         hookDelivered: false,
         contextTokens: 0,
         maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+        providerId: p.providerId,
         teamName: p.teamName,
         agentName: p.agentName,
         isTeamLead: p.isTeamLead,

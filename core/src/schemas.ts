@@ -20,6 +20,8 @@ export interface PersistedAgent {
   jsonlFile: string;
   projectDir: string;
   folderName?: string;
+  /** Provider that created this agent (defaults to 'claude' for legacy entries) */
+  providerId?: string;
   teamName?: string;
   agentName?: string;
   isTeamLead?: boolean;

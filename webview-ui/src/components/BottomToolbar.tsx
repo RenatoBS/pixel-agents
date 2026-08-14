@@ -15,6 +15,13 @@ interface BottomToolbarProps {
   workspaceFolders: WorkspaceFolder[];
 }
 
+type ProviderChoice = 'claude' | 'cursor' | 'codex';
+
+interface LaunchOptions {
+  providerId: ProviderChoice;
+  bypassPermissions: boolean;
+}
+
 export function BottomToolbar({
   isEditMode,
   onOpenClaude,
@@ -24,27 +31,38 @@ export function BottomToolbar({
   workspaceFolders,
 }: BottomToolbarProps) {
   const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
-  const [isBypassMenuOpen, setIsBypassMenuOpen] = useState(false);
+  const [isProviderMenuOpen, setIsProviderMenuOpen] = useState(false);
   const folderPickerRef = useRef<HTMLDivElement>(null);
-  const pendingBypassRef = useRef(false);
-  // Close folder picker / bypass menu on outside click
+  // Remembers the provider+bypass choice made in the hover menu (or the plain
+  // Claude default from a primary click) so the folder picker can finish the launch.
+  const pendingLaunchRef = useRef<LaunchOptions>({ providerId: 'claude', bypassPermissions: false });
+  // Close folder picker / provider menu on outside click
   useEffect(() => {
-    if (!isFolderPickerOpen && !isBypassMenuOpen) return;
+    if (!isFolderPickerOpen && !isProviderMenuOpen) return;
     const handleClick = (e: MouseEvent) => {
       if (folderPickerRef.current && !folderPickerRef.current.contains(e.target as Node)) {
         setIsFolderPickerOpen(false);
-        setIsBypassMenuOpen(false);
+        setIsProviderMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
-  }, [isFolderPickerOpen, isBypassMenuOpen]);
+  }, [isFolderPickerOpen, isProviderMenuOpen]);
 
   const hasMultipleFolders = workspaceFolders.length > 1;
 
+  const sendLaunch = (opts: LaunchOptions, folderPath?: string): void => {
+    transport.send({
+      type: 'launchAgent',
+      providerId: opts.providerId,
+      bypassPermissions: opts.bypassPermissions,
+      folderPath,
+    });
+  };
+
   const handleAgentClick = () => {
-    setIsBypassMenuOpen(false);
-    pendingBypassRef.current = false;
+    setIsProviderMenuOpen(false);
+    pendingLaunchRef.current = { providerId: 'claude', bypassPermissions: false };
     if (hasMultipleFolders) {
       setIsFolderPickerOpen((v) => !v);
     } else {
@@ -54,30 +72,30 @@ export function BottomToolbar({
 
   const handleAgentHover = () => {
     if (!isFolderPickerOpen) {
-      setIsBypassMenuOpen(true);
+      setIsProviderMenuOpen(true);
     }
   };
 
   const handleAgentLeave = () => {
     if (!isFolderPickerOpen) {
-      setIsBypassMenuOpen(false);
+      setIsProviderMenuOpen(false);
     }
   };
 
   const handleFolderSelect = (folder: WorkspaceFolder) => {
     setIsFolderPickerOpen(false);
-    const bypassPermissions = pendingBypassRef.current;
-    pendingBypassRef.current = false;
-    transport.send({ type: 'launchAgent', folderPath: folder.path, bypassPermissions });
+    sendLaunch(pendingLaunchRef.current, folder.path);
   };
 
-  const handleBypassSelect = (bypassPermissions: boolean) => {
-    setIsBypassMenuOpen(false);
+  /** Pick a provider (+ bypass mode) from the hover menu. Claude's plain click path
+   *  stays on handleAgentClick/onOpenClaude for the fast, no-menu-interaction default. */
+  const handleProviderSelect = (providerId: ProviderChoice, bypassPermissions: boolean) => {
+    setIsProviderMenuOpen(false);
     if (hasMultipleFolders) {
-      pendingBypassRef.current = bypassPermissions;
+      pendingLaunchRef.current = { providerId, bypassPermissions };
       setIsFolderPickerOpen(true);
     } else {
-      transport.send({ type: 'launchAgent', bypassPermissions });
+      sendLaunch({ providerId, bypassPermissions });
     }
   };
 
@@ -95,16 +113,29 @@ export function BottomToolbar({
             variant="accent"
             onClick={handleAgentClick}
             className={
-              isFolderPickerOpen || isBypassMenuOpen
+              isFolderPickerOpen || isProviderMenuOpen
                 ? 'bg-accent-bright'
                 : 'bg-accent hover:bg-accent-bright'
             }
           >
             + Agent
           </Button>
-          <Dropdown isOpen={isBypassMenuOpen}>
-            <DropdownItem onClick={() => handleBypassSelect(true)}>
-              Skip permissions mode <span className="text-2xs text-warning">⚠</span>
+          <Dropdown isOpen={isProviderMenuOpen} className="min-w-160">
+            <DropdownItem onClick={() => handleProviderSelect('claude', false)}>
+              Claude Code
+            </DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('claude', true)}>
+              Claude Code <span className="text-2xs text-warning">(skip permissions ⚠)</span>
+            </DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('cursor', false)}>
+              Cursor Agent
+            </DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('cursor', true)}>
+              Cursor Agent <span className="text-2xs text-warning">(force ⚠)</span>
+            </DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('codex', false)}>Codex</DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('codex', true)}>
+              Codex <span className="text-2xs text-warning">(bypass ⚠)</span>
             </DropdownItem>
           </Dropdown>
           <Dropdown isOpen={isFolderPickerOpen} className="min-w-128">

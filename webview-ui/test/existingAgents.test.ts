@@ -34,6 +34,7 @@ interface AddAgentCall {
   seatId?: string;
   skipSpawnEffect?: boolean;
   folderName?: string;
+  providerId?: string;
 }
 
 /** A fake office that records addAgent calls, mirroring how officeCanvasCursor
@@ -48,9 +49,9 @@ function fakeOffice(
     calls,
     headless,
     characters: { has: (id: number) => ids.has(id) },
-    addAgent: (id, palette, hueShift, seatId, skipSpawnEffect, folderName) => {
+    addAgent: (id, palette, hueShift, seatId, skipSpawnEffect, folderName, _nearAgentId, providerId) => {
       ids.add(id);
-      calls.push({ id, palette, hueShift, seatId, skipSpawnEffect, folderName });
+      calls.push({ id, palette, hueShift, seatId, skipSpawnEffect, folderName, providerId });
     },
     setHeadless: (id, isHeadless) => {
       if (isHeadless) headless.push(id);
@@ -81,6 +82,7 @@ test('layout ready: adds restored agents immediately with their seat metadata', 
       seatId: 'seat-a',
       skipSpawnEffect: true,
       folderName: 'alpha',
+      providerId: undefined,
     },
   ]);
 });
@@ -100,7 +102,15 @@ test('layout not ready: buffers restored agents for the later layoutLoaded flush
   assert.equal(addedDirectly, false);
   assert.equal(os.calls.length, 0, 'no agent should be added before the layout is ready');
   assert.deepEqual(pending, [
-    { id: 5, palette: 2, hueShift: 90, seatId: 'seat-a', folderName: 'alpha', isHeadless: false },
+    {
+      id: 5,
+      palette: 2,
+      hueShift: 90,
+      seatId: 'seat-a',
+      folderName: 'alpha',
+      isHeadless: false,
+      providerId: undefined,
+    },
   ]);
 });
 
@@ -157,6 +167,21 @@ test('layout not ready: the headless flag rides along on the buffered agent', ()
   );
 });
 
+test('layout not ready: providerId rides along on the buffered agent', () => {
+  const os = fakeOffice();
+  const pending: PendingAgent[] = [];
+
+  reconcileExistingAgents(os, [5, 6], {}, {}, false, pending, {}, { 5: 'cursor' });
+
+  assert.deepEqual(
+    pending.map((p) => [p.id, p.providerId]),
+    [
+      [5, 'cursor'],
+      [6, undefined],
+    ],
+  );
+});
+
 // ── missing metadata is tolerated (undefined seat fields) ───────
 
 test('layout ready: agent with no metadata is still added with undefined fields', () => {
@@ -174,6 +199,7 @@ test('layout ready: agent with no metadata is still added with undefined fields'
       seatId: undefined,
       skipSpawnEffect: true,
       folderName: undefined,
+      providerId: undefined,
     },
   ]);
 });
