@@ -357,18 +357,16 @@ interface ZDrawable {
 //
 // Small colored square with a letter, drawn on the top-right corner of a
 // character's sprite so users can tell which CLI spawned it apart at a glance.
-// Claude, Cursor, and Codex all start with "C", so the letters below are picked
-// to stay visually distinct rather than using each provider's first letter
-// (which would collide). Uses integer device pixels (zoom-multiplied) to stay
-// pixel-perfect, matching the rest of this renderer.
+// Uses integer device pixels (zoom-multiplied) to stay pixel-perfect, matching
+// the rest of this renderer.
 
 // Exported so the Usage modal's per-provider badges (webview-ui/src/components/
 // UsageModal.tsx) stay visually identical to the on-canvas ones instead of
 // keeping a second, driftable copy of the same bg/letter mapping.
 export const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
-  claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'C' },
-  cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'U' },
-  codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'X' },
+  claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'A' }, // Anthropic, purple
+  cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'C' }, // Cursor, blue
+  codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'G' }, // GPT/Codex, green
 };
 
 function drawProviderBadge(
@@ -508,12 +506,16 @@ export function renderScene(
       },
     });
 
-    // Provider badge overlay (top-right corner of the sprite). Only drawn for
-    // agents with a non-default providerId so the default Claude flow stays clean.
-    if (ch.providerId && ch.providerId !== 'claude') {
+    // Provider badge overlay (top-right corner of the sprite). Drawn on every
+    // top-level agent -- including Claude -- so all three CLIs stay visually
+    // distinguishable at a glance; legacy/unspecified providerId defaults to
+    // 'claude'. Sub-agents (Task subtasks) never get one: they have no
+    // providerId of their own and inherit the parent's animation, not its
+    // identity, so a badge there would be a guess rather than a fact.
+    if (!ch.isSubagent) {
       const badgeDrawX = drawX + cached.width - zoom * PROVIDER_BADGE_SIZE_SPRITE_PX;
       const badgeDrawY = drawY + zoom * 2;
-      const badgeProviderId = ch.providerId;
+      const badgeProviderId = ch.providerId ?? 'claude';
       drawables.push({
         zY: charZY + 0.5, // just in front of the character body
         draw: (c) => {

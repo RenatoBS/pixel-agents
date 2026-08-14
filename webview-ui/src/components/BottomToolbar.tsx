@@ -21,7 +21,6 @@ type ProviderChoice = 'claude' | 'cursor' | 'codex';
 
 interface LaunchOptions {
   providerId: ProviderChoice;
-  bypassPermissions: boolean;
 }
 
 export function BottomToolbar({
@@ -37,9 +36,9 @@ export function BottomToolbar({
   const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
   const [isProviderMenuOpen, setIsProviderMenuOpen] = useState(false);
   const folderPickerRef = useRef<HTMLDivElement>(null);
-  // Remembers the provider+bypass choice made in the hover menu (or the plain
-  // Claude default from a primary click) so the folder picker can finish the launch.
-  const pendingLaunchRef = useRef<LaunchOptions>({ providerId: 'claude', bypassPermissions: false });
+  // Remembers the provider choice made in the hover menu (or the plain Claude
+  // default from a primary click) so the folder picker can finish the launch.
+  const pendingLaunchRef = useRef<LaunchOptions>({ providerId: 'claude' });
   // Close folder picker / provider menu on outside click
   useEffect(() => {
     if (!isFolderPickerOpen && !isProviderMenuOpen) return;
@@ -59,14 +58,13 @@ export function BottomToolbar({
     transport.send({
       type: 'launchAgent',
       providerId: opts.providerId,
-      bypassPermissions: opts.bypassPermissions,
       folderPath,
     });
   };
 
   const handleAgentClick = () => {
     setIsProviderMenuOpen(false);
-    pendingLaunchRef.current = { providerId: 'claude', bypassPermissions: false };
+    pendingLaunchRef.current = { providerId: 'claude' };
     if (hasMultipleFolders) {
       setIsFolderPickerOpen((v) => !v);
     } else {
@@ -91,15 +89,15 @@ export function BottomToolbar({
     sendLaunch(pendingLaunchRef.current, folder.path);
   };
 
-  /** Pick a provider (+ bypass mode) from the hover menu. Claude's plain click path
-   *  stays on handleAgentClick/onOpenClaude for the fast, no-menu-interaction default. */
-  const handleProviderSelect = (providerId: ProviderChoice, bypassPermissions: boolean) => {
+  /** Pick a provider from the hover menu. Claude's plain click path stays on
+   *  handleAgentClick/onOpenClaude for the fast, no-menu-interaction default. */
+  const handleProviderSelect = (providerId: ProviderChoice) => {
     setIsProviderMenuOpen(false);
     if (hasMultipleFolders) {
-      pendingLaunchRef.current = { providerId, bypassPermissions };
+      pendingLaunchRef.current = { providerId };
       setIsFolderPickerOpen(true);
     } else {
-      sendLaunch({ providerId, bypassPermissions });
+      sendLaunch({ providerId });
     }
   };
 
@@ -125,22 +123,9 @@ export function BottomToolbar({
             + Agent
           </Button>
           <Dropdown isOpen={isProviderMenuOpen} className="min-w-160">
-            <DropdownItem onClick={() => handleProviderSelect('claude', false)}>
-              Claude Code
-            </DropdownItem>
-            <DropdownItem onClick={() => handleProviderSelect('claude', true)}>
-              Claude Code <span className="text-2xs text-warning">(skip permissions ⚠)</span>
-            </DropdownItem>
-            <DropdownItem onClick={() => handleProviderSelect('cursor', false)}>
-              Cursor Agent
-            </DropdownItem>
-            <DropdownItem onClick={() => handleProviderSelect('cursor', true)}>
-              Cursor Agent <span className="text-2xs text-warning">(force ⚠)</span>
-            </DropdownItem>
-            <DropdownItem onClick={() => handleProviderSelect('codex', false)}>Codex</DropdownItem>
-            <DropdownItem onClick={() => handleProviderSelect('codex', true)}>
-              Codex <span className="text-2xs text-warning">(bypass ⚠)</span>
-            </DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('claude')}>Claude Code</DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('cursor')}>Cursor Agent</DropdownItem>
+            <DropdownItem onClick={() => handleProviderSelect('codex')}>Codex</DropdownItem>
           </Dropdown>
           <Dropdown isOpen={isFolderPickerOpen} className="min-w-128">
             {workspaceFolders.map((folder) => (

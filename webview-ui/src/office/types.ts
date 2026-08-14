@@ -228,7 +228,7 @@ export interface Character {
    *  clicking them reaches their lead's / parent's terminal. */
   isHeadless?: boolean;
   /** CLI that created this agent ('claude', 'cursor', 'codex', ...). Undefined for
-   *  legacy/unspecified agents, treated as 'claude' (drawn without a badge). */
+   *  legacy/unspecified agents, treated as 'claude' (renderer.ts badges it accordingly). */
   providerId?: string;
 
   // -- Agent Teams --

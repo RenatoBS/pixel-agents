@@ -56,7 +56,8 @@ export const BUBBLE_SITTING_OFFSET_PX = 10;
 export const BUBBLE_VERTICAL_OFFSET_PX = 24;
 export const FALLBACK_FLOOR_COLOR = '#808080';
 /** Small colored square + letter drawn on the top-right of a character's sprite to
- *  show which CLI spawned it. Claude is the default provider and renders no badge. */
+ *  show which CLI spawned it (Claude, Cursor, or Codex). Sub-agents never get one --
+ *  see the isSubagent check in renderer.ts. */
 export const PROVIDER_BADGE_SIZE_SPRITE_PX = 6;
 
 // ── Rendering - Overlay Colors (canvas, not CSS) ─────────────
@@ -78,11 +79,9 @@ export const BUTTON_ICON_COLOR = '#fff';
 export const CANVAS_FALLBACK_TILE_COLOR = '#444';
 export const CANVAS_ERROR_TILE_COLOR = '#FF00FF';
 export const WALL_COLOR = '#3A3A5C';
-// Provider badge colors. Claude, Cursor, and Codex all start with "C", so the
-// badge letters are picked to stay visually distinct rather than using each
-// name's first letter (which would collide) -- see PROVIDER_BADGE_STYLES.
-export const PROVIDER_BADGE_CLAUDE_BG = '#d97706';
-export const PROVIDER_BADGE_CURSOR_BG = '#7c3aed';
+// Provider badge colors -- see PROVIDER_BADGE_STYLES for the letter each one pairs with.
+export const PROVIDER_BADGE_CLAUDE_BG = '#7c3aed';
+export const PROVIDER_BADGE_CURSOR_BG = '#2563eb';
 export const PROVIDER_BADGE_CODEX_BG = '#10a37f';
 export const PROVIDER_BADGE_DEFAULT_BG = '#1f2937';
 export const PROVIDER_BADGE_FG = '#ffffff';

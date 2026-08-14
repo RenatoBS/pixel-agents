@@ -22,7 +22,7 @@ import type { AgentState, PersistedAgent } from '../../server/src/types.js';
 
 /** Default provider id used when a caller doesn't specify one (e.g. auto-spawn,
  *  or callers written before multi-provider support). */
-const DEFAULT_PROVIDER_ID = 'claude';
+export const DEFAULT_PROVIDER_ID = 'claude';
 
 export function getProjectDirPath(cwd?: string, providerId: string = DEFAULT_PROVIDER_ID): string {
   // Fall back to home directory when no workspace folder is open (common on Linux/macOS

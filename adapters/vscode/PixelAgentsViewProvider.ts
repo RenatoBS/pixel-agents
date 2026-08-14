@@ -42,6 +42,7 @@ import {
 } from '../../server/src/providers/index.js';
 import { PixelAgentsServer } from '../../server/src/server.js';
 import {
+  DEFAULT_PROVIDER_ID,
   getProjectDirPath,
   launchNewTerminal,
   restoreAgents,
@@ -49,6 +50,7 @@ import {
   sendExistingAgents,
   sendLayout,
 } from './agentManager.js';
+import { tryOpenCompanionConversation } from './companionExtensions.js';
 import {
   CONFIG_KEY_AUTO_SHOW_PANEL,
   CONFIG_KEY_AUTO_SPAWN_AGENT,
@@ -267,6 +269,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             this.runtime.registerAgent(agent.sessionId, id);
           }
         }
+        // Best-effort UI convenience: also reveal the companion extension's
+        // chat panel (Claude Code / Codex), if installed. The terminal above
+        // remains the actual tracked agent process either way.
+        void tryOpenCompanionConversation(
+          (message.providerId as string | undefined) ?? DEFAULT_PROVIDER_ID,
+        );
       } else if (message.type === 'focusAgent') {
         const agent = this.store.get(message.id);
         if (agent) {
