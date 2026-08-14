@@ -362,7 +362,10 @@ interface ZDrawable {
 // (which would collide). Uses integer device pixels (zoom-multiplied) to stay
 // pixel-perfect, matching the rest of this renderer.
 
-const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
+// Exported so the Usage modal's per-provider badges (webview-ui/src/components/
+// UsageModal.tsx) stay visually identical to the on-canvas ones instead of
+// keeping a second, driftable copy of the same bg/letter mapping.
+export const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
   claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'C' },
   cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'U' },
   codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'X' },

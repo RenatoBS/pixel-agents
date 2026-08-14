@@ -232,6 +232,13 @@ export const CONTEXT_GAUGE_COLOR_WARN = '#ffcc00';
 export const CONTEXT_GAUGE_COLOR_DANGER = '#ff8800';
 export const CONTEXT_GAUGE_COLOR_CRITICAL = '#ff2222';
 export const CONTEXT_GAUGE_BG = '#222';
+/** Wider/taller gauge for the Usage modal's list rows (vs. the compact
+ *  in-office overlay bar above each character). */
+export const USAGE_GAUGE_HEIGHT_PX = 10;
+/** Polling interval while the Usage modal is open — picks up fresh
+ *  officeState.characters data pushed in by agentContextUsage messages,
+ *  matching DebugView's diagnostics-polling pattern. */
+export const USAGE_MODAL_POLL_MS = 1000;
 
 // ── Agent Teams ─────────────────────────────────────────────
 export const TEAM_LEAD_COLOR = '#ffd700';
