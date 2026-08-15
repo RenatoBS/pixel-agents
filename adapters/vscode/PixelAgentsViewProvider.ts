@@ -126,6 +126,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         palette: agent.palette,
         hueShift: agent.hueShift,
         providerId: agent.providerId,
+        label: agent.label,
       });
     });
     this.store.on('agentRemoved', (id) => {
@@ -204,6 +205,18 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.pendingBroadcasts.push(message);
   }
 
+  /** Reveal the agent's integrated terminal, or its lead's when this agent is a teammate. */
+  private showAgentTerminal(agent: { terminalRef?: vscode.Terminal; leadAgentId?: number }): void {
+    if (agent.terminalRef) {
+      agent.terminalRef.show();
+      return;
+    }
+    if (agent.leadAgentId !== undefined) {
+      const lead = this.store.get(agent.leadAgentId);
+      lead?.terminalRef?.show();
+    }
+  }
+
   private initServer(): void {
     this.pixelAgentsServer = new PixelAgentsServer();
     this.pixelAgentsServer.onHookEvent((providerId, event) => {
@@ -244,7 +257,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.onDidReceiveMessage(async (message) => {
       if (message.type === 'launchAgent') {
+        const providerId = (message.providerId as string | undefined) ?? DEFAULT_PROVIDER_ID;
         const prevAgentIds = new Set(this.store.keys());
+        // Always spawn the tracked CLI so a character appears immediately.
+        // Keep the terminal hidden while we try the companion conversation UI;
+        // if that UI is missing, reveal the terminal instead.
         await launchNewTerminal(
           this.store.nextAgentId,
           this.store.nextTerminalIndex,
@@ -260,33 +277,35 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           () => this.store.persist(),
           message.folderPath as string | undefined,
           message.bypassPermissions as boolean | undefined,
-          undefined,
-          message.providerId as string | undefined,
+          true,
+          providerId,
+          message.label as string | undefined,
         );
-        // Register newly created agent(s) with hook handler
         for (const [id, agent] of this.store) {
           if (!prevAgentIds.has(id)) {
             this.runtime.registerAgent(agent.sessionId, id);
           }
         }
-        // Best-effort UI convenience: also reveal the companion extension's
-        // chat panel (Claude Code / Codex), if installed. The terminal above
-        // remains the actual tracked agent process either way.
-        void tryOpenCompanionConversation(
-          (message.providerId as string | undefined) ?? DEFAULT_PROVIDER_ID,
-        );
+        const openedCompanion = await tryOpenCompanionConversation(providerId, 'new');
+        if (!openedCompanion) {
+          for (const [id, agent] of this.store) {
+            if (!prevAgentIds.has(id)) {
+              this.showAgentTerminal(agent);
+            }
+          }
+        }
       } else if (message.type === 'focusAgent') {
         const agent = this.store.get(message.id);
         if (agent) {
-          if (agent.terminalRef) {
-            agent.terminalRef.show();
-          } else if (agent.leadAgentId !== undefined) {
-            // Teammate (tmux): focus the lead's terminal instead
-            const lead = this.store.get(agent.leadAgentId);
-            if (lead?.terminalRef) {
-              lead.terminalRef.show();
-            }
+          const preferConversation = message.target !== 'terminal';
+          if (preferConversation) {
+            const opened = await tryOpenCompanionConversation(
+              agent.providerId ?? DEFAULT_PROVIDER_ID,
+              'focus',
+            );
+            if (opened) return;
           }
+          this.showAgentTerminal(agent);
         }
       } else if (message.type === 'closeAgent') {
         const agent = this.store.get(message.id);
@@ -299,6 +318,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             this.runtime.dismissalTracker.dismiss(agent.jsonlFile);
             this.runtime.removeAgent(message.id);
           }
+        }
+      } else if (message.type === 'setAgentLabel') {
+        const agent = this.store.get(message.id);
+        if (agent) {
+          const raw = typeof message.label === 'string' ? message.label.trim() : '';
+          agent.label = raw || undefined;
+          this.store.persist();
+          this.store.broadcast({ type: 'agentLabel', id: message.id, label: agent.label ?? '' });
         }
       } else if (message.type === 'saveAgentSeats') {
         // Store seat assignments in a separate key (never touched by persistAgents)

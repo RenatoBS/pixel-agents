@@ -87,6 +87,25 @@ export const PROVIDER_BADGE_DEFAULT_BG = '#1f2937';
 export const PROVIDER_BADGE_FG = '#ffffff';
 export const PROVIDER_BADGE_SHADOW = 'rgba(0, 0, 0, 0.35)';
 
+/** Text color of the user-assigned name above a character, keyed by CLI. */
+export const PROVIDER_LABEL_COLORS: Record<string, string> = {
+  claude: PROVIDER_BADGE_CLAUDE_BG,
+  cursor: PROVIDER_BADGE_CURSOR_BG,
+  codex: PROVIDER_BADGE_CODEX_BG,
+};
+
+export function providerLabelColor(providerId?: string): string {
+  return PROVIDER_LABEL_COLORS[providerId ?? 'claude'] ?? PROVIDER_BADGE_DEFAULT_BG;
+}
+
+export const LAUNCH_PROVIDERS = [
+  { id: 'claude', label: 'Claude' },
+  { id: 'cursor', label: 'Cursor' },
+  { id: 'codex', label: 'Codex' },
+] as const;
+
+export type LaunchProviderId = (typeof LAUNCH_PROVIDERS)[number]['id'];
+
 // ── Camera ───────────────────────────────────────────────────
 export const CAMERA_FOLLOW_LERP = 0.1;
 export const CAMERA_FOLLOW_SNAP_THRESHOLD = 0.5;
@@ -216,6 +235,16 @@ export const AUTO_ON_SIDE_DEPTH = 2;
 export const CHARACTER_HIT_HALF_WIDTH = 8;
 export const CHARACTER_HIT_HEIGHT = 24;
 export const TOOL_OVERLAY_VERTICAL_OFFSET = 32;
+/** Max length of a user-assigned agent display name. */
+export const AGENT_LABEL_MAX_LENGTH = 24;
+/** Extra CSS pixels to lift the nameplate above the activity overlay / head. */
+export const AGENT_LABEL_VERTICAL_LIFT_PX = 28;
+/** Gap between the nameplate and the activity panel below it. */
+export const AGENT_LABEL_PANEL_GAP_PX = 6;
+/** Context menu above a right-clicked character. Above overlays (41–42), below modals (50). */
+export const CONTEXT_MENU_Z_INDEX = 45;
+export const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 180;
+export const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 200;
 
 // ── Context Fuel Gauge ──────────────────────────────────────
 /** Window assumed before the runtime reports one (it always does for agents

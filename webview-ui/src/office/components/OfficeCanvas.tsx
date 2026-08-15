@@ -45,6 +45,8 @@ interface OfficeCanvasProps {
   showAreas: boolean;
   /** Currently-selected area label in the editor (alpha-bumped overlay). null otherwise. */
   activeAreaLabel: string | null;
+  onCharacterContextMenu: (id: number, x: number, y: number) => void;
+  onDismissContextMenu: () => void;
 }
 
 export function OfficeCanvas({
@@ -64,6 +66,8 @@ export function OfficeCanvas({
   panRef,
   showAreas,
   activeAreaLabel,
+  onCharacterContextMenu,
+  onDismissContextMenu,
 }: OfficeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -714,6 +718,7 @@ export function OfficeCanvas({
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
       if (isEditMode) return; // handled by mouseDown/mouseUp
+      onDismissContextMenu();
       const pos = screenToWorld(e.clientX, e.clientY);
       if (!pos) return;
 
@@ -792,7 +797,7 @@ export function OfficeCanvas({
         officeState.cameraFollowId = null;
       }
     },
-    [officeState, onClick, screenToWorld, screenToTile, isEditMode],
+    [officeState, onClick, screenToWorld, screenToTile, isEditMode, onDismissContextMenu],
   );
 
   const handleMouseLeave = useCallback(() => {
@@ -822,7 +827,21 @@ export function OfficeCanvas({
     (e: React.MouseEvent) => {
       e.preventDefault();
       if (isEditMode) return;
-      // Right-click to walk selected agent to tile
+
+      const pos = screenToWorld(e.clientX, e.clientY);
+      if (pos) {
+        const hitId = officeState.getCharacterAt(pos.worldX, pos.worldY);
+        if (hitId !== null) {
+          officeState.dismissBubble(hitId);
+          officeState.selectedAgentId = hitId;
+          officeState.cameraFollowId = hitId;
+          onCharacterContextMenu(hitId, e.clientX, e.clientY);
+          return;
+        }
+      }
+
+      onDismissContextMenu();
+      // Right-click empty space walks the selected agent to that tile.
       if (officeState.selectedAgentId !== null) {
         const tile = screenToTile(e.clientX, e.clientY);
         if (tile) {
@@ -830,7 +849,14 @@ export function OfficeCanvas({
         }
       }
     },
-    [isEditMode, officeState, screenToTile],
+    [
+      isEditMode,
+      officeState,
+      screenToTile,
+      screenToWorld,
+      onCharacterContextMenu,
+      onDismissContextMenu,
+    ],
   );
 
   // Wheel: Ctrl+wheel to zoom, plain wheel/trackpad to pan

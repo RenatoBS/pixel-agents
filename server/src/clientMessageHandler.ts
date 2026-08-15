@@ -85,6 +85,17 @@ export function handleClientMessage(
       break;
     }
 
+    case 'setAgentLabel': {
+      const id = msg.id as number;
+      const agent = store.get(id);
+      if (!agent) break;
+      const raw = typeof msg.label === 'string' ? msg.label.trim() : '';
+      agent.label = raw || undefined;
+      store.persist();
+      store.broadcast({ type: 'agentLabel', id, label: agent.label ?? '' });
+      break;
+    }
+
     case 'requestDiagnostics':
       // Point-to-point reply to the requesting socket (NOT a broadcast).
       send({ type: 'agentDiagnostics', agents: buildAgentDiagnostics(store) });
@@ -307,6 +318,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   const folderNames: Record<number, string> = {};
   const externalAgents: Record<number, boolean> = {};
   const providerIds: Record<number, string> = {};
+  const labels: Record<number, string> = {};
   const persistedSeats = adapter?.loadSeats() ?? {};
   const agentMeta: Record<number, { palette?: number; hueShift?: number; seatId?: string }> = {};
   for (const [id, agent] of store) {
@@ -319,6 +331,9 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     }
     if (agent.providerId) {
       providerIds[id] = agent.providerId;
+    }
+    if (agent.label) {
+      labels[id] = agent.label;
     }
     const persisted = persistedSeats[String(id)];
     agentMeta[id] = {
@@ -334,6 +349,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     folderNames,
     externalAgents,
     providerIds,
+    labels,
   });
 
   // 7. Layout last (see step 3): flushes the webview's buffered existingAgents

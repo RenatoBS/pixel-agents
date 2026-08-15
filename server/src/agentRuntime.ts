@@ -175,7 +175,8 @@ export class AgentRuntime {
         // registered for that workspace.
         const providerProjectDir = provider?.getSessionDirs?.(cwd)?.[0];
         const projectDir =
-          providerProjectDir ?? (resolvedTranscriptPath ? path.dirname(resolvedTranscriptPath) : cwd);
+          providerProjectDir ??
+          (resolvedTranscriptPath ? path.dirname(resolvedTranscriptPath) : cwd);
         // Teammate session of a tracked lead? Attach it as a teammate character
         // instead of adopting a generic external agent -- and regardless of the
         // Watch All Sessions setting: tracking the lead is the opt-in for its
@@ -530,6 +531,7 @@ export class AgentRuntime {
         linesProcessed: 0,
         seenUnknownRecordTypes: new Set(),
         folderName: p.folderName,
+        label: p.label,
         hookDelivered: false,
         contextTokens: 0,
         maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,

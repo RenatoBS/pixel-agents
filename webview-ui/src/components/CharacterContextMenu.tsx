@@ -1,0 +1,130 @@
+import { useEffect, useRef } from 'react';
+
+import {
+  CONTEXT_MENU_ESTIMATED_HEIGHT_PX,
+  CONTEXT_MENU_ESTIMATED_WIDTH_PX,
+  CONTEXT_MENU_Z_INDEX,
+} from '../constants.js';
+import type { Character } from '../office/types.js';
+import { isBrowserRuntime } from '../runtime.js';
+import { DropdownItem } from './ui/Dropdown.js';
+
+export interface CharacterContextMenuState {
+  id: number;
+  x: number;
+  y: number;
+}
+
+interface CharacterContextMenuProps {
+  menu: CharacterContextMenuState;
+  character: Character | undefined;
+  onClose: () => void;
+  onOpenConversation: (id: number) => void;
+  onFocusTerminal: (id: number) => void;
+  onRename: (id: number) => void;
+  onGoToSeat: (id: number) => void;
+  onCloseAgent: (id: number) => void;
+}
+
+export function CharacterContextMenu({
+  menu,
+  character,
+  onClose,
+  onOpenConversation,
+  onFocusTerminal,
+  onRename,
+  onGoToSeat,
+  onCloseAgent,
+}: CharacterContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current?.contains(e.target as Node)) return;
+      onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onClose]);
+
+  if (!character) return null;
+
+  const isSub = character.isSubagent;
+  const canOpenConversation = !isBrowserRuntime;
+  const canFocusTerminal = !character.isHeadless;
+  const canRename = !isSub;
+  const canGoToSeat = !isSub && !!character.seatId;
+  const canClose = !isSub;
+
+  const left = Math.min(menu.x, Math.max(0, window.innerWidth - CONTEXT_MENU_ESTIMATED_WIDTH_PX));
+  const top = Math.min(menu.y, Math.max(0, window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT_PX));
+
+  return (
+    <div
+      ref={menuRef}
+      className="fixed pixel-panel p-4 min-w-160"
+      style={{ left, top, zIndex: CONTEXT_MENU_Z_INDEX }}
+      data-testid="character-context-menu"
+      data-agent-id={character.id}
+    >
+      {canOpenConversation && (
+        <DropdownItem
+          onClick={() => {
+            onOpenConversation(character.id);
+            onClose();
+          }}
+        >
+          Open conversation
+        </DropdownItem>
+      )}
+      {canFocusTerminal && (
+        <DropdownItem
+          onClick={() => {
+            onFocusTerminal(character.id);
+            onClose();
+          }}
+        >
+          Focus terminal
+        </DropdownItem>
+      )}
+      {canRename && (
+        <DropdownItem
+          onClick={() => {
+            onRename(character.id);
+            onClose();
+          }}
+        >
+          Rename
+        </DropdownItem>
+      )}
+      {canGoToSeat && (
+        <DropdownItem
+          onClick={() => {
+            onGoToSeat(character.id);
+            onClose();
+          }}
+        >
+          Go to seat
+        </DropdownItem>
+      )}
+      {canClose && (
+        <DropdownItem
+          onClick={() => {
+            onCloseAgent(character.id);
+            onClose();
+          }}
+          className="text-danger"
+        >
+          Close
+        </DropdownItem>
+      )}
+    </div>
+  );
+}

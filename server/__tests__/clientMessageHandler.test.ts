@@ -450,4 +450,31 @@ describe('clientMessageHandler: saveAgentSeats palette sync', () => {
     );
     expect(store.get(1)?.palette).toBe(7);
   });
+
+  describe('setAgentLabel', () => {
+    it('trims, persists, and broadcasts the display name', () => {
+      store.set(1, createTestAgent({ id: 1 }));
+      const broadcasts: Array<Record<string, unknown>> = [];
+      store.on('broadcast', (m) => broadcasts.push(m));
+
+      handleClientMessage(
+        { type: 'setAgentLabel', id: 1, label: '  Ada  ' },
+        (m) => sent.push(m),
+        ctx,
+      );
+
+      expect(store.get(1)?.label).toBe('Ada');
+      expect(store.getAdapter()!.loadAgents()[0]?.label).toBe('Ada');
+      expect(broadcasts).toEqual([{ type: 'agentLabel', id: 1, label: 'Ada' }]);
+    });
+
+    it('clears the display name when label is empty', () => {
+      store.set(1, createTestAgent({ id: 1, label: 'Ada' }));
+
+      handleClientMessage({ type: 'setAgentLabel', id: 1, label: '   ' }, (m) => sent.push(m), ctx);
+
+      expect(store.get(1)?.label).toBeUndefined();
+      expect(store.getAdapter()!.loadAgents()[0]?.label).toBeUndefined();
+    });
+  });
 });

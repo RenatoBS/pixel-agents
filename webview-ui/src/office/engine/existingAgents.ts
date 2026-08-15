@@ -27,6 +27,7 @@ export interface PendingAgent {
   folderName?: string;
   isHeadless?: boolean;
   providerId?: string;
+  label?: string;
 }
 
 /** Minimal structural view of OfficeState this reconciler needs. */
@@ -43,6 +44,7 @@ export interface ExistingAgentsOffice {
     providerId?: string,
   ) => void;
   setHeadless: (id: number, headless: boolean) => void;
+  setAgentLabel: (id: number, label: string | undefined) => void;
 }
 
 /**
@@ -61,6 +63,7 @@ export function reconcileExistingAgents(
   pending: PendingAgent[],
   headlessAgents: Record<number, boolean> = {},
   providerIds: Record<number, string> = {},
+  labels: Record<number, string> = {},
 ): boolean {
   let addedDirectly = false;
   for (const id of incoming) {
@@ -73,11 +76,22 @@ export function reconcileExistingAgents(
       folderName: folderNames[id],
       isHeadless: headlessAgents[id] === true,
       providerId: providerIds[id],
+      label: labels[id],
     };
     if (layoutReady) {
       if (!os.characters.has(p.id)) {
-        os.addAgent(p.id, p.palette, p.hueShift, p.seatId, true, p.folderName, undefined, p.providerId);
+        os.addAgent(
+          p.id,
+          p.palette,
+          p.hueShift,
+          p.seatId,
+          true,
+          p.folderName,
+          undefined,
+          p.providerId,
+        );
         if (p.isHeadless) os.setHeadless(p.id, true);
+        if (p.label) os.setAgentLabel(p.id, p.label);
         addedDirectly = true;
       }
     } else {

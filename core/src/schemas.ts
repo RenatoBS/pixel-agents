@@ -22,6 +22,9 @@ export interface PersistedAgent {
   folderName?: string;
   /** Provider that created this agent (defaults to 'claude' for legacy entries) */
   providerId?: string;
+  /** User-assigned display name shown above the character. Distinct from
+   *  agentName, which is the teammate role name. */
+  label?: string;
   teamName?: string;
   agentName?: string;
   isTeamLead?: boolean;

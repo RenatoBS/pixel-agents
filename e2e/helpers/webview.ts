@@ -416,12 +416,22 @@ export async function getPixelAgentsFrame(window: Page): Promise<Frame> {
 }
 
 /**
- * Click "+ Agent" in the webview and wait for the call to be dispatched.
+ * Click "+ Agent" in the webview, confirm the name prompt, and wait for the
+ * launch to be dispatched. Pass `name` to type a display name; omit it to
+ * launch unnamed (the historical + Agent behavior).
  */
-export async function clickAddAgent(frame: Frame): Promise<void> {
+export async function clickAddAgent(frame: Frame, name?: string): Promise<void> {
   const btn = frame.locator('button', { hasText: '+ Agent' });
   await expect(btn).toBeVisible({ timeout: WEBVIEW_TIMEOUT_MS });
   await btn.click();
+
+  const modal = frame.locator('[data-testid="launch-agent-modal"]');
+  await expect(modal).toBeVisible({ timeout: WEBVIEW_TIMEOUT_MS });
+  if (name) {
+    await modal.locator('[data-testid="launch-agent-name"]').fill(name);
+  }
+  await modal.getByRole('button', { name: 'Launch', exact: true }).click();
+  await expect(modal).toBeHidden({ timeout: WEBVIEW_TIMEOUT_MS });
 }
 
 async function setCheckbox(modal: Locator, label: string, checked: boolean): Promise<void> {

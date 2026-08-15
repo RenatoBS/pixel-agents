@@ -13,6 +13,7 @@ export type ServerMessage =
   | AgentClosed
   | AgentSelected
   | ExistingAgents
+  | AgentLabel
   | AgentStatus
   | AgentToolStart
   | AgentToolDone
@@ -43,6 +44,7 @@ export type ClientMessage =
   | LaunchAgent
   | FocusAgent
   | CloseAgent
+  | SetAgentLabel
   | SaveAgentSeats
   | SaveLayout
   | SetSoundEnabled
@@ -75,6 +77,7 @@ export interface AgentCreated {
   palette?: number;
   hueShift?: number;
   providerId?: string;
+  label?: string;
 }
 
 export interface AgentClosed {
@@ -94,12 +97,19 @@ export interface ExistingAgents {
   folderNames: Record<string, string>;
   providerIds: Record<string, string>;
   externalAgents: Record<string, boolean>;
+  labels?: Record<string, string>;
 }
 
 export interface AgentSeatMeta {
   palette?: number;
   hueShift?: number;
   seatId?: string;
+}
+
+export interface AgentLabel {
+  type: 'agentLabel';
+  id: number;
+  label: string;
 }
 
 export interface AgentStatus {
@@ -310,16 +320,26 @@ export interface LaunchAgent {
   folderPath?: string;
   bypassPermissions?: boolean;
   providerId?: string;
+  label?: string;
 }
 
 export interface FocusAgent {
   type: 'focusAgent';
   id: number;
+  target?: FocusAgentTarget;
 }
+
+export type FocusAgentTarget = 'terminal' | 'conversation';
 
 export interface CloseAgent {
   type: 'closeAgent';
   id: number;
+}
+
+export interface SetAgentLabel {
+  type: 'setAgentLabel';
+  id: number;
+  label?: string;
 }
 
 export interface SaveAgentSeats {

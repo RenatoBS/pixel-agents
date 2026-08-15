@@ -84,6 +84,7 @@ components:
         - $ref: '#/components/schemas/AgentClosed'
         - $ref: '#/components/schemas/AgentSelected'
         - $ref: '#/components/schemas/ExistingAgents'
+        - $ref: '#/components/schemas/AgentLabel'
         # Agent status / tool activity
         - $ref: '#/components/schemas/AgentStatus'
         - $ref: '#/components/schemas/AgentToolStart'
@@ -124,6 +125,7 @@ components:
         - $ref: '#/components/schemas/LaunchAgent'
         - $ref: '#/components/schemas/FocusAgent'
         - $ref: '#/components/schemas/CloseAgent'
+        - $ref: '#/components/schemas/SetAgentLabel'
         - $ref: '#/components/schemas/SaveAgentSeats'
         - $ref: '#/components/schemas/SaveLayout'
         - $ref: '#/components/schemas/SetSoundEnabled'
@@ -190,6 +192,9 @@ components:
         providerId:
           type: string
           description: CLI that created this agent ('claude', 'cursor', 'codex', ...).
+        label:
+          type: string
+          description: User-assigned display name shown above the character.
 
     AgentClosed:
       description: An agent has been removed from the office.
@@ -201,6 +206,20 @@ components:
           const: agentClosed
         id:
           type: integer
+
+    AgentLabel:
+      description: User-assigned display name for an agent was set or cleared.
+      type: object
+      additionalProperties: false
+      required: [type, id, label]
+      properties:
+        type:
+          const: agentLabel
+        id:
+          type: integer
+        label:
+          type: string
+          description: Display name shown above the character. Empty string clears it.
 
     AgentSelected:
       description: An agent's terminal was focused (VS Code only). UI should highlight it.
@@ -247,6 +266,11 @@ components:
           description: Map of agent ID (string) to external flag.
           additionalProperties:
             type: boolean
+        labels:
+          type: object
+          description: Map of agent ID (string) to user-assigned display name.
+          additionalProperties:
+            type: string
 
     AgentStatus:
       description: Active vs waiting state for an agent (drives character animation).
@@ -745,7 +769,10 @@ components:
           const: webviewReady
 
     LaunchAgent:
-      description: Launch a new agent (Claude, Cursor, Codex, ...) in a new terminal.
+      description: |
+        Launch a new agent (Claude, Cursor, Codex, ...). In VS Code, prefers the
+        companion extension conversation when installed and falls back to a
+        terminal.
       type: object
       additionalProperties: false
       required: [type]
@@ -760,9 +787,19 @@ components:
         providerId:
           type: string
           description: Which CLI to launch ('claude', 'cursor', 'codex', ...). Defaults to 'claude' when omitted.
+        label:
+          type: string
+          description: Optional display name shown above the character.
+
+    FocusAgentTarget:
+      description: Which surface to reveal for an agent.
+      type: string
+      enum: [terminal, conversation]
 
     FocusAgent:
-      description: Focus an agent's terminal.
+      description: |
+        Reveal an agent's conversation or terminal. In VS Code, omitting target
+        prefers the companion extension chat and falls back to the terminal.
       type: object
       additionalProperties: false
       required: [type, id]
@@ -771,6 +808,8 @@ components:
           const: focusAgent
         id:
           type: integer
+        target:
+          $ref: '#/components/schemas/FocusAgentTarget'
 
     CloseAgent:
       description: Close (dismiss) an agent.
@@ -782,6 +821,20 @@ components:
           const: closeAgent
         id:
           type: integer
+
+    SetAgentLabel:
+      description: Set or clear the user-assigned display name shown above a character.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: setAgentLabel
+        id:
+          type: integer
+        label:
+          type: string
+          description: Display name. Omit or send empty to clear.
 
     SaveAgentSeats:
       description: Persist seat assignments for current agents.

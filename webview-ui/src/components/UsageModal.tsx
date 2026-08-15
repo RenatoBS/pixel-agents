@@ -84,7 +84,7 @@ export function UsageModal({ isOpen, onClose, agents, officeState }: UsageModalP
                 {ids.map((id) => {
                   const ch = officeState.characters.get(id);
                   if (!ch) return null;
-                  const label = ch.folderName ?? `Agent #${id}`;
+                  const label = ch.label ?? ch.folderName ?? `Agent #${id}`;
                   const roleTag = ch.isTeamLead ? 'LEAD' : ch.agentName || null;
                   const hasData = ch.contextTokens > 0;
                   const ratio = hasData ? ch.contextTokens / ch.maxContextTokens : 0;

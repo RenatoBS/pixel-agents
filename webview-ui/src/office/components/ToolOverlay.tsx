@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 
 import { Button } from '../../components/ui/Button.js';
 import {
+  AGENT_LABEL_PANEL_GAP_PX,
+  AGENT_LABEL_VERTICAL_LIFT_PX,
   CHARACTER_SITTING_OFFSET_PX,
   CONTEXT_GAUGE_BG,
   CONTEXT_GAUGE_HEIGHT_PX,
   CONTEXT_GAUGE_WIDTH_PX,
+  providerLabelColor,
   TEAM_LEAD_COLOR,
   TEAM_ROLE_COLOR,
   TOOL_OVERLAY_VERTICAL_OFFSET,
@@ -117,9 +120,12 @@ export function ToolOverlay({
         const isSelected = selectedId === id;
         const isHovered = hoveredId === id;
         const isSub = ch.isSubagent;
+        const hasLabel = !!ch.label && !isSub;
+        const showPanel = alwaysShowOverlay || isSelected || isHovered;
 
-        // Only show for hovered or selected agents (unless always-show is on)
-        if (!alwaysShowOverlay && !isSelected && !isHovered) return null;
+        // Activity panel: hovered, selected, or always-show. A user-assigned
+        // name stays above the head even when the panel is hidden.
+        if (!showPanel && !hasLabel) return null;
 
         // Position above character
         const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
@@ -131,18 +137,31 @@ export function ToolOverlay({
         // shows ONLY its floating green checkmark bubble, never the label panel
         // (the panel would cover the bubble). Render an empty positioned marker
         // so overlay counts stay stable and hover/select can still bring the
-        // panel back. When always-show is off, the early return above already
-        // keeps the panel hidden for idle agents.
+        // panel back. A user-assigned name still renders as a compact nameplate.
         const isDone = ch.bubbleType === 'waiting' && !ch.waitingAwaitingInput;
-        if (isDone && !isSelected && !isHovered) {
+        if (!showPanel || (isDone && !isSelected && !isHovered)) {
           return (
             <div
               key={id}
-              className="absolute"
+              className="absolute flex flex-col items-center -translate-x-1/2"
               style={{ left: screenX, top: screenY, pointerEvents: 'none' }}
               data-testid="agent-overlay"
               data-agent-id={id}
-            />
+            >
+              {hasLabel && (
+                <div
+                  className="pixel-panel px-8 py-2 whitespace-nowrap max-w-2xs overflow-hidden text-ellipsis text-sm"
+                  style={{
+                    transform: `translateY(-${AGENT_LABEL_VERTICAL_LIFT_PX}px)`,
+                    fontWeight: 'bold',
+                    color: providerLabelColor(ch.providerId),
+                  }}
+                  data-testid="agent-label"
+                >
+                  {ch.label}
+                </div>
+              )}
+            </div>
           );
         }
 
@@ -214,6 +233,23 @@ export function ToolOverlay({
             data-testid="agent-overlay"
             data-agent-id={id}
           >
+            {hasLabel && (
+              <div
+                className="pixel-panel px-8 py-2 whitespace-nowrap max-w-2xs overflow-hidden text-ellipsis text-sm"
+                style={{
+                  position: 'absolute',
+                  bottom: '100%',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  marginBottom: AGENT_LABEL_PANEL_GAP_PX + AGENT_LABEL_VERTICAL_LIFT_PX,
+                  fontWeight: 'bold',
+                  color: providerLabelColor(ch.providerId),
+                }}
+                data-testid="agent-label"
+              >
+                {ch.label}
+              </div>
+            )}
             <div className="flex items-center border-border px-8 pt-2 pb-4 gap-5 pixel-panel whitespace-nowrap max-w-2xs">
               {dotColor && (
                 <span

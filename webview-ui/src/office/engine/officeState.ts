@@ -1019,6 +1019,12 @@ export class OfficeState {
     ch.isHeadless = headless;
   }
 
+  setAgentLabel(id: number, label: string | undefined): void {
+    const ch = this.characters.get(id);
+    if (!ch) return;
+    ch.label = label;
+  }
+
   setAgentContext(id: number, contextTokens: number, maxContextTokens: number): void {
     const ch = this.characters.get(id);
     if (!ch) return;

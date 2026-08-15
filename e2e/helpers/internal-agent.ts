@@ -60,14 +60,19 @@ export async function spawnInternalAgentAndWait(
   frame: Frame,
   tmpHome: string,
   mockLogFile: string,
+  name?: string,
 ): Promise<InternalAgentSpawn> {
   // Count invocations BEFORE clicking, then wait for a NEW one. Polling for a
   // merely non-empty log is satisfied instantly by a PRIOR agent's entry, so a
   // second spawn in the same test could read a stale log and return the first
   // agent's identity.
   const launchesBefore = countInvocations(readInvocationLog(mockLogFile));
-  narrate.step('clicking "+ Agent" — a terminal launches the mock claude');
-  await clickAddAgent(frame);
+  narrate.step(
+    name
+      ? `clicking "+ Agent", naming it "${name}" — a terminal launches the mock claude`
+      : 'clicking "+ Agent" — a terminal launches the mock claude',
+  );
+  await clickAddAgent(frame, name);
 
   await expect
     .poll(() => countInvocations(readInvocationLog(mockLogFile)), {
@@ -145,12 +150,9 @@ export async function spawnInternalAgentAndWaitForInvocation(
 
 /**
  * Spawn an agent bound to a specific workspace FOLDER in a multi-root window.
- * The plain "+ Agent" click opens a folder picker (BottomToolbar.tsx); we click
- * the named folder entry, which sends `launchAgent { folderPath }` so the agent
- * gets `folderName = <folder basename>` (adapters/vscode/agentManager.ts). Then
- * we wait for the spawn exactly like spawnInternalAgentAndWait. The seated
- * character surfaces via the getAgentSeats / getSeats test hooks (filter by
- * folderName), so callers correlate without an agent id here.
+ * The name prompt is confirmed unnamed, then the folder picker (BottomToolbar.tsx)
+ * is used: we click the named folder entry, which sends `launchAgent { folderPath }`
+ * so the agent gets `folderName = <folder basename>` (adapters/vscode/agentManager.ts).
  */
 export async function addAgentForFolder(
   frame: Frame,
@@ -160,7 +162,7 @@ export async function addAgentForFolder(
 ): Promise<InternalAgentSpawn> {
   const launchesBefore = countInvocations(readInvocationLog(mockLogFile));
   narrate.step(`clicking "+ Agent" and picking the "${folderName}" folder`);
-  await frame.locator('button', { hasText: '+ Agent' }).click();
+  await clickAddAgent(frame);
   // The folder-picker entries are <button> DropdownItems; scope to the button
   // role so we don't collide with the same folder name shown as a <span> in an
   // Area card's mapped-folders list (when the folder is already area-mapped).

@@ -34,6 +34,9 @@ export interface AgentState {
   hooksOnly?: boolean;
   /** Provider that created this agent (defaults to 'claude') */
   providerId?: string;
+  /** User-assigned display name shown above the character. Distinct from
+   *  agentName, which is the teammate role name. */
+  label?: string;
   /** Set when SessionEnd(reason=clear) fires; cleared when SessionStart(source=clear) reassigns */
   pendingClear?: boolean;
   /** Hook-generated tool ID for PreToolUse/PostToolUse correlation */
@@ -100,6 +103,9 @@ export interface PersistedAgent {
   folderName?: string;
   /** Provider that created this agent (defaults to 'claude' for legacy entries) */
   providerId?: string;
+  /** User-assigned display name shown above the character. Distinct from
+   *  agentName, which is the teammate role name. */
+  label?: string;
 
   // -- Agent Teams --
   teamName?: string;

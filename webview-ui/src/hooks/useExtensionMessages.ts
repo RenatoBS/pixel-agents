@@ -216,8 +216,18 @@ export function useExtensionMessages(
         }
         // Add buffered agents now that layout (and seats) are correct
         for (const p of pendingAgents) {
-          os.addAgent(p.id, p.palette, p.hueShift, p.seatId, true, p.folderName, undefined, p.providerId);
+          os.addAgent(
+            p.id,
+            p.palette,
+            p.hueShift,
+            p.seatId,
+            true,
+            p.folderName,
+            undefined,
+            p.providerId,
+          );
           if (p.isHeadless) os.setHeadless(p.id, true);
+          if (p.label) os.setAgentLabel(p.id, p.label);
         }
         pendingAgents = [];
         layoutReadyRef.current = true;
@@ -236,6 +246,7 @@ export function useExtensionMessages(
         const teammateParentId = msg.parentAgentId as number | undefined;
         const teamName = msg.teamName as string | undefined;
         const providerId = msg.providerId as string | undefined;
+        const label = msg.label as string | undefined;
         setAgents((prev) => (prev.includes(id) ? prev : [...prev, id]));
         // Don't auto-select teammates (keep focus on lead)
         if (!isTeammate) {
@@ -270,11 +281,21 @@ export function useExtensionMessages(
         } else {
           const palette = msg.palette as number | undefined;
           const hueShift = msg.hueShift as number | undefined;
-          os.addAgent(id, palette, hueShift, undefined, undefined, folderName, undefined, providerId);
+          os.addAgent(
+            id,
+            palette,
+            hueShift,
+            undefined,
+            undefined,
+            folderName,
+            undefined,
+            providerId,
+          );
           noteFolderName(folderName);
           if (isHeadlessAgent(msg.isExternal as boolean | undefined)) {
             os.setHeadless(id, true);
           }
+          if (label) os.setAgentLabel(id, label);
         }
         saveAgentSeats(os);
       } else if (msg.type === 'agentClosed') {
@@ -310,6 +331,7 @@ export function useExtensionMessages(
         const folderNames = (msg.folderNames || {}) as Record<number, string>;
         const externalAgents = (msg.externalAgents || {}) as Record<number, boolean>;
         const providerIds = (msg.providerIds || {}) as Record<number, string>;
+        const labels = (msg.labels || {}) as Record<number, string>;
         const headlessAgents: Record<number, boolean> = {};
         for (const id of incoming) {
           noteFolderName(folderNames[id]);
@@ -329,6 +351,7 @@ export function useExtensionMessages(
             pendingAgents,
             headlessAgents,
             providerIds,
+            labels,
           )
         ) {
           saveAgentSeats(os);
@@ -691,6 +714,10 @@ export function useExtensionMessages(
       } else if (msg.type === 'agentContextUsage') {
         const id = msg.id as number;
         os.setAgentContext(id, msg.contextTokens as number, msg.maxContextTokens as number);
+      } else if (msg.type === 'agentLabel') {
+        const id = msg.id as number;
+        const label = msg.label as string;
+        os.setAgentLabel(id, label ? label : undefined);
       }
     };
     const unsubscribe = transport.onMessage(handler);

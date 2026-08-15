@@ -58,6 +58,7 @@ export async function launchNewTerminal(
   bypassPermissions?: boolean,
   suppressShow?: boolean,
   providerId: string = DEFAULT_PROVIDER_ID,
+  label?: string,
 ): Promise<void> {
   const provider = bundledProviders.get(providerId) ?? claudeProvider;
   const folders = vscode.workspace.workspaceFolders;
@@ -99,7 +100,9 @@ export async function launchNewTerminal(
   // For Claude we pre-register the expected JSONL file so the project scan won't
   // treat it as a /clear file. Cursor/Codex's filename is unknown until the
   // SessionStart hook resolves it -- skip pre-registration.
-  const expectedFile = usesCallerAssignedSessionId ? path.join(projectDir, `${sessionId}.jsonl`) : '';
+  const expectedFile = usesCallerAssignedSessionId
+    ? path.join(projectDir, `${sessionId}.jsonl`)
+    : '';
   if (expectedFile) knownJsonlFiles.add(expectedFile);
 
   // Create agent immediately (before JSONL file exists)
@@ -135,6 +138,7 @@ export async function launchNewTerminal(
     linesProcessed: 0,
     seenUnknownRecordTypes: new Set(),
     folderName,
+    label: label?.trim() || undefined,
     hookDelivered: false,
     contextTokens: 0,
     maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
@@ -322,6 +326,7 @@ export function persistAgents(agents: AgentStateStore, adapter: StateAdapter): v
       projectDir: agent.projectDir,
       folderName: agent.folderName,
       providerId: agent.providerId,
+      label: agent.label,
       teamName: agent.teamName,
       agentName: agent.agentName,
       isTeamLead: agent.isTeamLead,
@@ -416,6 +421,7 @@ export function restoreAgents(
       linesProcessed: 0,
       seenUnknownRecordTypes: new Set(),
       folderName: p.folderName,
+      label: p.label,
       hookDelivered: false,
       contextTokens: 0,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
@@ -580,6 +586,7 @@ export function sendExistingAgents(
   const folderNames: Record<number, string> = {};
   const externalAgents: Record<number, boolean> = {};
   const providerIds: Record<number, string> = {};
+  const labels: Record<number, string> = {};
   for (const [id, agent] of agents) {
     if (agent.folderName) {
       folderNames[id] = agent.folderName;
@@ -589,6 +596,9 @@ export function sendExistingAgents(
     }
     if (agent.providerId) {
       providerIds[id] = agent.providerId;
+    }
+    if (agent.label) {
+      labels[id] = agent.label;
     }
   }
   console.log(
@@ -602,6 +612,7 @@ export function sendExistingAgents(
     folderNames,
     externalAgents,
     providerIds,
+    labels,
   });
   // Note: sendCurrentAgentStatuses is called separately AFTER layoutLoaded
   // so that agentStatus/agentToolStart messages arrive after characters are created.

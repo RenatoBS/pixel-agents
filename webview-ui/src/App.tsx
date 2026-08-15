@@ -3,9 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toMajorMinor } from './changelogData.js';
 import { BottomToolbar } from './components/BottomToolbar.js';
 import { ChangelogModal } from './components/ChangelogModal.js';
+import {
+  CharacterContextMenu,
+  type CharacterContextMenuState,
+} from './components/CharacterContextMenu.js';
 import { ConnectionIndicator } from './components/ConnectionIndicator.js';
 import { DebugView } from './components/DebugView.js';
 import { EditActionBar } from './components/EditActionBar.js';
+import { LaunchAgentModal } from './components/LaunchAgentModal.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { Tooltip } from './components/Tooltip.js';
@@ -44,6 +49,17 @@ function getOfficeState(): OfficeState {
     officeStateRef.current = new OfficeState();
   }
   return officeStateRef.current;
+}
+
+function sendFocusAgent(agentId: number, target?: 'terminal' | 'conversation'): void {
+  const os = getOfficeState();
+  const meta = os.subagentMeta.get(agentId);
+  const focusId = meta ? meta.parentAgentId : agentId;
+  if (target) {
+    transport.send({ type: 'focusAgent', id: focusId, target });
+  } else {
+    transport.send({ type: 'focusAgent', id: focusId });
+  }
 }
 
 function App() {
@@ -140,7 +156,7 @@ function App() {
   }, [ghostHeadlessAgents, setGhostHeadlessAgents]);
 
   const handleSelectAgent = useCallback((id: number) => {
-    transport.send({ type: 'focusAgent', id });
+    sendFocusAgent(id);
   }, []);
 
   // Mutate folder→Area mappings locally + send to server. Updates OfficeState in
@@ -214,12 +230,49 @@ function App() {
     transport.send({ type: 'closeAgent', id });
   }, []);
 
+  const [characterMenu, setCharacterMenu] = useState<CharacterContextMenuState | null>(null);
+  const [renameAgentId, setRenameAgentId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (editor.isEditMode) setCharacterMenu(null);
+  }, [editor.isEditMode]);
+
+  const handleCharacterContextMenu = useCallback((id: number, x: number, y: number) => {
+    setCharacterMenu({ id, x, y });
+  }, []);
+
+  const handleDismissContextMenu = useCallback(() => {
+    setCharacterMenu(null);
+  }, []);
+
+  const handleRenameAgent = useCallback((id: number) => {
+    setRenameAgentId(id);
+  }, []);
+
+  const handleRenameSubmit = useCallback(
+    (label?: string) => {
+      if (renameAgentId === null) return;
+      getOfficeState().setAgentLabel(renameAgentId, label);
+      transport.send({ type: 'setAgentLabel', id: renameAgentId, label: label ?? '' });
+      setRenameAgentId(null);
+    },
+    [renameAgentId],
+  );
+
+  const handleGoToSeat = useCallback((id: number) => {
+    getOfficeState().sendToSeat(id);
+  }, []);
+
   const handleClick = useCallback((agentId: number) => {
-    // If clicked agent is a sub-agent, focus the parent's terminal instead
-    const os = getOfficeState();
-    const meta = os.subagentMeta.get(agentId);
-    const focusId = meta ? meta.parentAgentId : agentId;
-    transport.send({ type: 'focusAgent', id: focusId });
+    sendFocusAgent(agentId);
+  }, []);
+
+  const handleOpenConversation = useCallback((agentId: number) => {
+    sendFocusAgent(agentId, 'conversation');
+  }, []);
+
+  const handleFocusTerminal = useCallback((agentId: number) => {
+    sendFocusAgent(agentId, 'terminal');
   }, []);
 
   const officeState = getOfficeState();
@@ -332,6 +385,8 @@ function App() {
         panRef={editor.panRef}
         showAreas={effectiveShowAreas}
         activeAreaLabel={activeAreaLabel}
+        onCharacterContextMenu={handleCharacterContextMenu}
+        onDismissContextMenu={handleDismissContextMenu}
       />
 
       {!isDebugMode ? (
@@ -492,7 +547,6 @@ function App() {
 
       <BottomToolbar
         isEditMode={editor.isEditMode}
-        onOpenClaude={editor.handleOpenClaude}
         onToggleEditMode={editor.handleToggleEditMode}
         isSettingsOpen={isSettingsOpen}
         onToggleSettings={() => setIsSettingsOpen((v) => !v)}
@@ -550,6 +604,31 @@ function App() {
         showAreasAvailable={areasAvailable}
         onExportLayout={handleExportLayout}
         onImportLayout={handleImportLayout}
+      />
+
+      {characterMenu && (
+        <CharacterContextMenu
+          menu={characterMenu}
+          character={officeState.characters.get(characterMenu.id)}
+          onClose={handleDismissContextMenu}
+          onOpenConversation={handleOpenConversation}
+          onFocusTerminal={handleFocusTerminal}
+          onRename={handleRenameAgent}
+          onGoToSeat={handleGoToSeat}
+          onCloseAgent={handleCloseAgent}
+        />
+      )}
+
+      <LaunchAgentModal
+        isOpen={renameAgentId !== null}
+        onClose={() => setRenameAgentId(null)}
+        onLaunch={handleRenameSubmit}
+        title="Rename agent"
+        submitLabel="Save"
+        hint="Shown above the character. Leave blank to clear."
+        initialValue={
+          renameAgentId !== null ? (officeState.characters.get(renameAgentId)?.label ?? '') : ''
+        }
       />
 
       {showMigrationNotice && (

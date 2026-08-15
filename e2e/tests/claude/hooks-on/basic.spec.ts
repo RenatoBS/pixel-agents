@@ -105,6 +105,25 @@ test.describe('Hooks ON / spawn paths', () => {
     narrator.check('count back to 1 after the tool_result');
   });
 
+  test('internal terminal shows the launch name above the character @area:spawn', async ({
+    pixelAgents,
+  }) => {
+    const { frame, window, tmpHome, mockLogFile, narrator } = pixelAgents;
+
+    narrator.step('arming the mock: hold the session open so the character stays on screen');
+    await arrangeNextClaudeInvocation(
+      tmpHome,
+      claudeScenario('internal terminal named spawn').holdOpenFor(15_000).build(),
+    );
+    await spawnInternalAgentAndWait(frame, tmpHome, mockLogFile, 'Ada');
+
+    await openPixelAgentsPanel(window);
+    const panelFrame = await getPixelAgentsFrame(window);
+    narrator.step('waiting for the named character overlay');
+    await expectOverlayVisible(panelFrame, 'Ada');
+    narrator.check('"Ada" is shown above the character');
+  });
+
   // External hook-driven session adoption, driven by the mock's own scheduler
   // (mocking rule 1).
   //

@@ -49,12 +49,24 @@ function fakeOffice(
     calls,
     headless,
     characters: { has: (id: number) => ids.has(id) },
-    addAgent: (id, palette, hueShift, seatId, skipSpawnEffect, folderName, _nearAgentId, providerId) => {
+    addAgent: (
+      id,
+      palette,
+      hueShift,
+      seatId,
+      skipSpawnEffect,
+      folderName,
+      _nearAgentId,
+      providerId,
+    ) => {
       ids.add(id);
       calls.push({ id, palette, hueShift, seatId, skipSpawnEffect, folderName, providerId });
     },
     setHeadless: (id, isHeadless) => {
       if (isHeadless) headless.push(id);
+    },
+    setAgentLabel: () => {
+      /* recorded via pending / not needed for add-call assertions */
     },
   };
 }
@@ -110,6 +122,7 @@ test('layout not ready: buffers restored agents for the later layoutLoaded flush
       folderName: 'alpha',
       isHeadless: false,
       providerId: undefined,
+      label: undefined,
     },
   ]);
 });
@@ -180,6 +193,34 @@ test('layout not ready: providerId rides along on the buffered agent', () => {
       [6, undefined],
     ],
   );
+});
+
+test('layout not ready: user-assigned label rides along on the buffered agent', () => {
+  const os = fakeOffice();
+  const pending: PendingAgent[] = [];
+
+  reconcileExistingAgents(os, [5, 6], {}, {}, false, pending, {}, {}, { 5: 'Ada' });
+
+  assert.deepEqual(
+    pending.map((p) => [p.id, p.label]),
+    [
+      [5, 'Ada'],
+      [6, undefined],
+    ],
+  );
+});
+
+test('layout ready: applies the user-assigned label after adding the character', () => {
+  const labels: Array<[number, string | undefined]> = [];
+  const os = fakeOffice();
+  os.setAgentLabel = (id, label) => {
+    labels.push([id, label]);
+  };
+  const pending: PendingAgent[] = [];
+
+  reconcileExistingAgents(os, [5], {}, {}, true, pending, {}, {}, { 5: 'Ada' });
+
+  assert.deepEqual(labels, [[5, 'Ada']]);
 });
 
 // ── missing metadata is tolerated (undefined seat fields) ───────

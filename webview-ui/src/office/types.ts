@@ -230,6 +230,9 @@ export interface Character {
   /** CLI that created this agent ('claude', 'cursor', 'codex', ...). Undefined for
    *  legacy/unspecified agents, treated as 'claude' (renderer.ts badges it accordingly). */
   providerId?: string;
+  /** User-assigned display name shown above the character. Distinct from
+   *  agentName, which is the teammate role name. */
+  label?: string;
 
   // -- Agent Teams --
   /** Team name this agent belongs to */
