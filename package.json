@@ -93,6 +93,7 @@
     "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
     "package": "npm run asyncapi:generate && npm run check-types && npm run lint && node esbuild.js --production && npm run build:webview",
     "package:vsix": "npx --yes @vscode/vsce package --no-dependencies",
+    "install:local": "node scripts/install-local-extension.mjs",
     "asyncapi:generate": "tsx scripts/generate-messages.ts",
     "asyncapi:validate": "node scripts/validate-asyncapi.mjs",
     "check-types": "tsc --noEmit && tsc --noEmit -p server/tsconfig.test.json",
