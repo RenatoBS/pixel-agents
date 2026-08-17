@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { toMajorMinor } from './changelogData.js';
+import { AppearanceModal } from './components/AppearanceModal.js';
 import { BottomToolbar } from './components/BottomToolbar.js';
 import { ChangelogModal } from './components/ChangelogModal.js';
 import {
@@ -248,6 +249,25 @@ function App() {
 
   const handleRenameAgent = useCallback((id: number) => {
     setRenameAgentId(id);
+  }, []);
+
+  const [appearanceAgentId, setAppearanceAgentId] = useState<number | null>(null);
+
+  const handleChangeAppearance = useCallback((id: number) => {
+    setAppearanceAgentId(id);
+  }, []);
+
+  const handleAppearancePreview = useCallback(
+    (id: number, palette: number, hueShift: number) => {
+      getOfficeState().setCharacterAppearance(id, palette, hueShift);
+    },
+    [],
+  );
+
+  const handleAppearanceCommit = useCallback((id: number, palette: number, hueShift: number) => {
+    const os = getOfficeState();
+    os.setCharacterAppearance(id, palette, hueShift);
+    transport.send({ type: 'saveAgentSeats', seats: os.getAgentSeatsPayload() });
   }, []);
 
   const handleRenameSubmit = useCallback(
@@ -633,6 +653,7 @@ function App() {
           onFocusTerminal={handleFocusTerminal}
           onOpenSummary={handleOpenSummary}
           onRename={handleRenameAgent}
+          onChangeAppearance={handleChangeAppearance}
           onGoToSeat={handleGoToSeat}
           onCloseAgent={handleCloseAgent}
         />
@@ -648,6 +669,24 @@ function App() {
         initialValue={
           renameAgentId !== null ? (officeState.characters.get(renameAgentId)?.label ?? '') : ''
         }
+      />
+
+      <AppearanceModal
+        isOpen={appearanceAgentId !== null}
+        agentId={appearanceAgentId}
+        initialPalette={
+          appearanceAgentId !== null
+            ? (officeState.characters.get(appearanceAgentId)?.palette ?? 0)
+            : 0
+        }
+        initialHueShift={
+          appearanceAgentId !== null
+            ? (officeState.characters.get(appearanceAgentId)?.hueShift ?? 0)
+            : 0
+        }
+        onClose={() => setAppearanceAgentId(null)}
+        onPreview={handleAppearancePreview}
+        onCommit={handleAppearanceCommit}
       />
 
       {showMigrationNotice && (

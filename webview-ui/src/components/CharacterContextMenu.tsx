@@ -23,6 +23,7 @@ interface CharacterContextMenuProps {
   onFocusTerminal: (id: number) => void;
   onOpenSummary: (id: number) => void;
   onRename: (id: number) => void;
+  onChangeAppearance: (id: number) => void;
   onGoToSeat: (id: number) => void;
   onCloseAgent: (id: number) => void;
 }
@@ -35,6 +36,7 @@ export function CharacterContextMenu({
   onFocusTerminal,
   onOpenSummary,
   onRename,
+  onChangeAppearance,
   onGoToSeat,
   onCloseAgent,
 }: CharacterContextMenuProps) {
@@ -63,6 +65,7 @@ export function CharacterContextMenu({
   const canFocusTerminal = !character.isHeadless;
   const canOpenSummary = !isBrowserRuntime;
   const canRename = !isSub;
+  const canChangeAppearance = !isSub;
   const canGoToSeat = !isSub && !!character.seatId;
   const canClose = !isSub;
 
@@ -115,6 +118,16 @@ export function CharacterContextMenu({
           }}
         >
           Rename
+        </DropdownItem>
+      )}
+      {canChangeAppearance && (
+        <DropdownItem
+          onClick={() => {
+            onChangeAppearance(character.id);
+            onClose();
+          }}
+        >
+          Change appearance
         </DropdownItem>
       )}
       {canGoToSeat && (

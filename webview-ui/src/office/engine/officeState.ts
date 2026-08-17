@@ -1025,6 +1025,30 @@ export class OfficeState {
     ch.label = label;
   }
 
+  /** User-driven skin/hue change (Appearance picker). Sprite cache is keyed
+   *  by "palette:hueShift", so no cache invalidation is needed here. */
+  setCharacterAppearance(id: number, palette: number, hueShift: number): void {
+    const ch = this.characters.get(id);
+    if (!ch) return;
+    ch.palette = palette;
+    ch.hueShift = ((hueShift % 360) + 360) % 360;
+  }
+
+  /** Snapshot of every non-sub-agent character's palette/hueShift/seat, in the
+   *  shape `saveAgentSeats` persists. Shared by seat reassignment (OfficeCanvas)
+   *  and the Appearance picker so both write the same payload. */
+  getAgentSeatsPayload(): Record<
+    number,
+    { palette: number; hueShift: number; seatId: string | null }
+  > {
+    const seats: Record<number, { palette: number; hueShift: number; seatId: string | null }> = {};
+    for (const ch of this.characters.values()) {
+      if (ch.isSubagent) continue;
+      seats[ch.id] = { palette: ch.palette, hueShift: ch.hueShift, seatId: ch.seatId };
+    }
+    return seats;
+  }
+
   setAgentContext(
     id: number,
     contextTokens: number,
