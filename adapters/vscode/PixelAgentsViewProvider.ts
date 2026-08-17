@@ -7,6 +7,7 @@ import type { StateAdapter } from '../../core/src/adapter.js';
 import { buildAgentDiagnostics } from '../../server/src/agentDiagnostics.js';
 import { AgentRuntime } from '../../server/src/agentRuntime.js';
 import { AgentStateStore } from '../../server/src/agentStateStore.js';
+import { buildAgentSummaryMarkdown } from '../../server/src/agentSummary.js';
 import type {
   LoadedAssets,
   LoadedCharacterSprites,
@@ -687,6 +688,18 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         const projectDir = getProjectDirPath();
         if (projectDir && fs.existsSync(projectDir)) {
           vscode.env.openExternal(vscode.Uri.file(projectDir));
+        }
+      } else if (message.type === 'openAgentSummary') {
+        const markdown = buildAgentSummaryMarkdown(message.id as number, this.store);
+        if (markdown) {
+          const doc = await vscode.workspace.openTextDocument({
+            content: markdown,
+            language: 'markdown',
+          });
+          await vscode.window.showTextDocument(doc, {
+            preview: false,
+            viewColumn: vscode.ViewColumn.Beside,
+          });
         }
       } else if (message.type === 'exportLayout') {
         const layout = readLayoutFromFile();

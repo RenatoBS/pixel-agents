@@ -224,7 +224,7 @@ export function handleClientMessage(
     }
 
     default:
-      // focusAgent, exportLayout, importLayout
+      // focusAgent, exportLayout, importLayout, openAgentSummary
       // require IDE-specific handling (not yet implemented for standalone)
       break;
   }

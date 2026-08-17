@@ -713,7 +713,12 @@ export function useExtensionMessages(
         );
       } else if (msg.type === 'agentContextUsage') {
         const id = msg.id as number;
-        os.setAgentContext(id, msg.contextTokens as number, msg.maxContextTokens as number);
+        os.setAgentContext(
+          id,
+          msg.contextTokens as number,
+          msg.maxContextTokens as number,
+          msg.model as string | undefined,
+        );
       } else if (msg.type === 'agentLabel') {
         const id = msg.id as number;
         const label = msg.label as string;

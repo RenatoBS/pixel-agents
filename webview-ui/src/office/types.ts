@@ -252,6 +252,9 @@ export interface Character {
   contextTokens: number;
   /** Window `contextTokens` is measured against. */
   maxContextTokens: number;
+  /** Model id that wrote the newest usage record (e.g. "claude-sonnet-5").
+   *  Undefined until a transcript record names one. */
+  model?: string;
 }
 
 export const PetState = { IDLE: 'idle', WALK: 'walk', FOLLOW: 'follow' } as const;

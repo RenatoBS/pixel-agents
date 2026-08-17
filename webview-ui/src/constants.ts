@@ -268,6 +268,18 @@ export const USAGE_GAUGE_HEIGHT_PX = 10;
  *  matching DebugView's diagnostics-polling pattern. */
 export const USAGE_MODAL_POLL_MS = 1000;
 
+// ── Agent Hover Tooltip ──────────────────────────────────────
+/** How long the mouse must stay over a character before the detail tooltip
+ *  opens. Additive to ToolOverlay's instant hover panel, not a replacement. */
+export const AGENT_HOVER_TOOLTIP_DELAY_MS = 2000;
+/** Distance above the character's head anchor, in CSS px. Generous enough to
+ *  clear ToolOverlay's stacked nameplate + activity panel + context gauge in
+ *  every case, so the two never overlap. */
+export const AGENT_HOVER_TOOLTIP_LIFT_PX = 130;
+/** Above ToolOverlay's activity panels (41-42), below the character context
+ *  menu (45). */
+export const AGENT_HOVER_TOOLTIP_Z_INDEX = 44;
+
 // ── Agent Teams ─────────────────────────────────────────────
 export const TEAM_LEAD_COLOR = '#ffd700';
 export const TEAM_ROLE_COLOR = '#66aaff';

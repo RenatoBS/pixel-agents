@@ -1025,11 +1025,17 @@ export class OfficeState {
     ch.label = label;
   }
 
-  setAgentContext(id: number, contextTokens: number, maxContextTokens: number): void {
+  setAgentContext(
+    id: number,
+    contextTokens: number,
+    maxContextTokens: number,
+    model?: string,
+  ): void {
     const ch = this.characters.get(id);
     if (!ch) return;
     ch.contextTokens = contextTokens;
     ch.maxContextTokens = maxContextTokens;
+    if (model) ch.model = model;
   }
 
   update(dt: number): void {

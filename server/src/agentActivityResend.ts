@@ -82,6 +82,7 @@ export function resendAgentActivity(
         id,
         contextTokens: agent.contextTokens,
         maxContextTokens: agent.maxContextTokens,
+        model: agent.model,
       });
     }
   }

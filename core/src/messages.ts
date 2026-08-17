@@ -61,7 +61,8 @@ export type ClientMessage =
   | RemoveExternalAssetDirectory
   | SaveAreaMappings
   | SetShowAreas
-  | RequestDiagnostics;
+  | RequestDiagnostics
+  | OpenAgentSummary;
 
 export interface ProviderCapabilities {
   type: 'providerCapabilities';
@@ -195,6 +196,7 @@ export interface AgentContextUsage {
   id: number;
   contextTokens: number;
   maxContextTokens: number;
+  model?: string;
 }
 
 export interface LayoutLoaded {
@@ -426,4 +428,9 @@ export interface SetShowAreas {
 
 export interface RequestDiagnostics {
   type: 'requestDiagnostics';
+}
+
+export interface OpenAgentSummary {
+  type: 'openAgentSummary';
+  id: number;
 }

@@ -157,6 +157,7 @@ describe('updateContextUsage', () => {
         id: 1,
         contextTokens: 50_302,
         maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+        model: 'claude-opus-5',
       },
     ]);
   });

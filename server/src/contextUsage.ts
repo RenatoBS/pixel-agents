@@ -76,6 +76,7 @@ function applyContextTokens(
   tokens: number,
   fromMainChain: boolean,
   declaredWindow: number | undefined,
+  model: string | undefined,
 ): void {
   if (fromMainChain) agent.sawMainChainUsage = true;
   agent.contextTokens = tokens;
@@ -83,11 +84,13 @@ function applyContextTokens(
   // genuinely changes the window, and the provider knows it while we're only
   // guessing from what we've seen.
   agent.maxContextTokens = widenContextWindow(tokens, declaredWindow ?? agent.maxContextTokens);
+  if (model) agent.model = model;
   agents.broadcast({
     type: 'agentContextUsage',
     id: agentId,
     contextTokens: agent.contextTokens,
     maxContextTokens: agent.maxContextTokens,
+    model: agent.model,
   });
 }
 
@@ -112,12 +115,25 @@ export function updateContextUsage(
   if (tokens <= 0) return;
   const isSidechain = (record as TranscriptRecord | null)?.isSidechain === true;
   if (isSidechain && agent.sawMainChainUsage) return;
-  applyContextTokens(agentId, agent, agents, tokens, !isSidechain, windowFor(record, provider));
+  applyContextTokens(
+    agentId,
+    agent,
+    agents,
+    tokens,
+    !isSidechain,
+    windowFor(record, provider),
+    modelFor(record),
+  );
+}
+
+/** Model id that wrote this record, straight off the transcript. */
+function modelFor(record: unknown): string | undefined {
+  return (record as TranscriptRecord | null)?.message?.model;
 }
 
 /** The provider's window for whichever model wrote this record. */
 function windowFor(record: unknown, provider?: HookProvider | null): number | undefined {
-  return provider?.contextWindowForModel?.((record as TranscriptRecord | null)?.message?.model);
+  return provider?.contextWindowForModel?.(modelFor(record));
 }
 
 /**
@@ -159,7 +175,8 @@ export function seedContextUsage(
   // Newest first. Main-chain wins; sidechain is the fallback that makes
   // teammate transcripts (sidechain-only files) work.
   const lines = text.split('\n');
-  let sidechain: { tokens: number; window: number | undefined } | null = null;
+  let sidechain: { tokens: number; window: number | undefined; model: string | undefined } | null =
+    null;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
     if (!line) continue;
@@ -172,13 +189,29 @@ export function seedContextUsage(
     const tokens = extractContextTokens(record);
     if (tokens <= 0) continue;
     if ((record as TranscriptRecord).isSidechain === true) {
-      sidechain ??= { tokens, window: windowFor(record, provider) };
+      sidechain ??= { tokens, window: windowFor(record, provider), model: modelFor(record) };
       continue;
     }
-    applyContextTokens(agentId, agent, agents, tokens, true, windowFor(record, provider));
+    applyContextTokens(
+      agentId,
+      agent,
+      agents,
+      tokens,
+      true,
+      windowFor(record, provider),
+      modelFor(record),
+    );
     return;
   }
   if (sidechain) {
-    applyContextTokens(agentId, agent, agents, sidechain.tokens, false, sidechain.window);
+    applyContextTokens(
+      agentId,
+      agent,
+      agents,
+      sidechain.tokens,
+      false,
+      sidechain.window,
+      sidechain.model,
+    );
   }
 }

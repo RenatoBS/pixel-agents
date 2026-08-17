@@ -21,6 +21,7 @@ import { ZoomControls } from './components/ZoomControls.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard.js';
 import { useExtensionMessages } from './hooks/useExtensionMessages.js';
+import { AgentHoverTooltip } from './office/components/AgentHoverTooltip.js';
 import { OfficeCanvas } from './office/components/OfficeCanvas.js';
 import { ToolOverlay } from './office/components/ToolOverlay.js';
 import { EditorState } from './office/editor/editorState.js';
@@ -275,6 +276,12 @@ function App() {
     sendFocusAgent(agentId, 'terminal');
   }, []);
 
+  const handleOpenSummary = useCallback((agentId: number) => {
+    const os = getOfficeState();
+    const meta = os.subagentMeta.get(agentId);
+    transport.send({ type: 'openAgentSummary', id: meta ? meta.parentAgentId : agentId });
+  }, []);
+
   const officeState = getOfficeState();
 
   // Merged set of folders the Areas dropdown can map: real workspace folders plus
@@ -474,6 +481,17 @@ function App() {
             onCloseAgent={handleCloseAgent}
             alwaysShowOverlay={alwaysShowOverlay}
           />
+
+          <AgentHoverTooltip
+            officeState={officeState}
+            agentTools={agentTools}
+            subagentTools={subagentTools}
+            subagentCharacters={subagentCharacters}
+            containerRef={containerRef}
+            zoom={editor.zoom}
+            panRef={editor.panRef}
+            isEditMode={editor.isEditMode}
+          />
         </>
       ) : (
         <DebugView
@@ -613,6 +631,7 @@ function App() {
           onClose={handleDismissContextMenu}
           onOpenConversation={handleOpenConversation}
           onFocusTerminal={handleFocusTerminal}
+          onOpenSummary={handleOpenSummary}
           onRename={handleRenameAgent}
           onGoToSeat={handleGoToSeat}
           onCloseAgent={handleCloseAgent}

@@ -1,0 +1,160 @@
+import * as fs from 'node:fs';
+
+import type { AgentStateStore } from './agentStateStore.js';
+import { CONTEXT_SEED_TAIL_BYTES } from './constants.js';
+
+/** How much of a text block to keep in the summary before truncating. */
+const TEXT_PREVIEW_MAX_CHARS = 1000;
+
+interface ContentBlock {
+  type?: string;
+  text?: string;
+}
+
+interface TranscriptRecord {
+  type?: string;
+  message?: { content?: unknown };
+  content?: unknown;
+}
+
+/**
+ * Plain-text a user/assistant record's `content` reduces to, or null when it
+ * carries nothing worth showing (tool_use/tool_result-only turns).
+ *
+ * Mirrors the CLAUDE.md note that `content` can be a string (real prompt/reply)
+ * or an array of blocks (tool calls, tool results, or `type: 'text'` chunks) --
+ * only the string case and the text blocks are prose.
+ */
+function extractPlainText(content: unknown): string | null {
+  if (typeof content === 'string') {
+    const trimmed = content.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(content)) {
+    const text = (content as ContentBlock[])
+      .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text as string)
+      .join('\n')
+      .trim();
+    return text.length > 0 ? text : null;
+  }
+  return null;
+}
+
+function truncate(text: string): string {
+  if (text.length <= TEXT_PREVIEW_MAX_CHARS) return text;
+  return `${text.slice(0, TEXT_PREVIEW_MAX_CHARS)}…`;
+}
+
+/** Most recent real user prompt and assistant reply found in a transcript's tail. */
+export interface RecentExchange {
+  lastUserText?: string;
+  lastAssistantText?: string;
+}
+
+/**
+ * Read the last chunk of a transcript file and pull out the newest user prompt
+ * and newest assistant reply, scanning backward so a long tool-heavy turn
+ * doesn't need to be replayed from the start. Best-effort: any read/parse
+ * failure yields an empty result rather than throwing (transcripts are
+ * append-only and can be mid-write).
+ */
+export function findRecentExchange(jsonlFile: string): RecentExchange {
+  const result: RecentExchange = {};
+  let text: string;
+  try {
+    const stat = fs.statSync(jsonlFile);
+    const start = Math.max(0, stat.size - CONTEXT_SEED_TAIL_BYTES);
+    const length = stat.size - start;
+    if (length <= 0) return result;
+    const fd = fs.openSync(jsonlFile, 'r');
+    try {
+      const buf = Buffer.alloc(length);
+      fs.readSync(fd, buf, 0, length, start);
+      text = buf.toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+    // A mid-file start lands inside a record; drop that fragment.
+    if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+  } catch {
+    return result;
+  }
+
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (result.lastUserText && result.lastAssistantText) break;
+    const line = lines[i];
+    if (!line) continue;
+    let record: TranscriptRecord;
+    try {
+      record = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
+    const content = record.message?.content ?? record.content;
+    if (record.type === 'user' && !result.lastUserText) {
+      const plain = extractPlainText(content);
+      if (plain) result.lastUserText = truncate(plain);
+    } else if (record.type === 'assistant' && !result.lastAssistantText) {
+      const plain = extractPlainText(content);
+      if (plain) result.lastAssistantText = truncate(plain);
+    }
+  }
+  return result;
+}
+
+/**
+ * Build a read-only, human-readable summary of one agent -- folder, session,
+ * provider, current activity, and (best-effort) the most recent exchange --
+ * for the "Summary" context-menu action. Shared by the VS Code adapter (opens
+ * it as a new editor tab); standalone has no surface for it yet.
+ */
+export function buildAgentSummaryMarkdown(agentId: number, store: AgentStateStore): string | null {
+  const agent = store.get(agentId);
+  if (!agent) return null;
+
+  const title = agent.label || agent.agentName || `Agent ${agentId}`;
+  const lines: string[] = [`# ${title}`, ''];
+
+  lines.push('## Overview', '');
+  lines.push(`- **Folder:** ${agent.folderName ?? agent.projectDir}`);
+  lines.push(`- **Path:** \`${agent.projectDir}\``);
+  lines.push(`- **Provider:** ${agent.providerId ?? 'claude'}`);
+  if (agent.sessionId) lines.push(`- **Session ID:** \`${agent.sessionId}\``);
+  if (agent.teamName) {
+    const role = agent.isTeamLead ? 'Lead' : (agent.agentName ?? 'Teammate');
+    lines.push(`- **Team:** ${agent.teamName} (${role})`);
+  }
+
+  const activeTools = [...agent.activeToolNames.values()];
+  const status = agent.isWaiting
+    ? 'Waiting for input'
+    : activeTools.length > 0
+      ? `Active — ${activeTools.join(', ')}`
+      : 'Active';
+  lines.push(`- **Status:** ${status}`);
+
+  if (agent.contextTokens > 0) {
+    const pct = Math.round((agent.contextTokens / agent.maxContextTokens) * 100);
+    lines.push(
+      `- **Context usage:** ${agent.contextTokens.toLocaleString()} / ${agent.maxContextTokens.toLocaleString()} tokens (${pct}%)`,
+    );
+  }
+
+  const { lastUserText, lastAssistantText } = agent.jsonlFile
+    ? findRecentExchange(agent.jsonlFile)
+    : {};
+
+  if (lastUserText || lastAssistantText) {
+    lines.push('', '## Recent activity', '');
+    if (lastUserText) {
+      lines.push('**Last prompt:**', '', lastUserText, '');
+    }
+    if (lastAssistantText) {
+      lines.push('**Last response:**', '', lastAssistantText, '');
+    }
+  }
+
+  return lines.join('\n');
+}

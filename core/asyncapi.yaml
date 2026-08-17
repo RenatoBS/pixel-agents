@@ -143,6 +143,7 @@ components:
         - $ref: '#/components/schemas/SaveAreaMappings'
         - $ref: '#/components/schemas/SetShowAreas'
         - $ref: '#/components/schemas/RequestDiagnostics'
+        - $ref: '#/components/schemas/OpenAgentSummary'
       discriminator: type
 
     # ── Server message variants ────────────────────────────────────
@@ -457,7 +458,9 @@ components:
         the window size — transcripts don't state it, so it starts at the
         default and widens (never shrinks) once a larger context is observed.
         Sent for every agent, including leads and teammates; sub-agents have no
-        session of their own and never report it.
+        session of their own and never report it. `model` is whichever model id
+        wrote the record this snapshot came from (e.g. "claude-sonnet-5");
+        omitted until the transcript names one.
       type: object
       additionalProperties: false
       required: [type, id, contextTokens, maxContextTokens]
@@ -470,6 +473,8 @@ components:
           type: integer
         maxContextTokens:
           type: integer
+        model:
+          type: string
 
     LayoutLoaded:
       description: |
@@ -1020,6 +1025,19 @@ components:
       properties:
         type:
           const: requestDiagnostics
+
+    OpenAgentSummary:
+      description: >-
+        Open a read-only summary of an agent (folder, session, current activity,
+        recent conversation) in a new editor tab. VS Code only.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: openAgentSummary
+        id:
+          type: integer
 
     # ── Supporting schemas ─────────────────────────────────────────
 

@@ -60,6 +60,9 @@ export interface AgentState {
   /** True once this transcript produced a main-chain turn, after which
    *  sidechain records belong to sub-agents and stop moving the gauge. */
   sawMainChainUsage?: boolean;
+  /** Model id that wrote the newest usage record (e.g. "claude-sonnet-5").
+   *  Undefined until a transcript record names one; never cleared once set. */
+  model?: string;
 
   // -- Agent Teams --
   teamName?: string;
