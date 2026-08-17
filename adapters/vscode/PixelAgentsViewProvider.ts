@@ -298,6 +298,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       } else if (message.type === 'focusAgent') {
         const agent = this.store.get(message.id);
         if (agent) {
+          // The companion UI (e.g. claude-vscode.sidebar.open) can only reveal
+          // whatever conversation it's currently showing -- the official Claude
+          // Code extension has no command that targets a session by id, so
+          // this is a best-effort reveal, NOT guaranteed to land on this
+          // agent's exact conversation. Preferred anyway (over the terminal)
+          // by default; pass target: 'terminal' for the guaranteed-exact one.
           const preferConversation = message.target !== 'terminal';
           if (preferConversation) {
             const opened = await tryOpenCompanionConversation(
