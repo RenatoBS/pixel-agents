@@ -6,7 +6,8 @@ import {
   CONTEXT_GAUGE_COLOR_OK,
   CONTEXT_GAUGE_COLOR_WARN,
   CONTEXT_WARN_THRESHOLD,
-  ZOOM_DEFAULT_DPR_FACTOR,
+  DEFAULT_ZOOM,
+  ZOOM_MAX,
   ZOOM_MIN,
 } from '../constants.js';
 import type { SubagentCharacter } from '../hooks/useExtensionMessages.js';
@@ -33,10 +34,9 @@ export function extractToolName(status: string): string | null {
   return first || null;
 }
 
-/** Compute a default integer zoom level (device pixels per sprite pixel) */
+/** Default zoom level (device pixels per sprite pixel) on webview load. */
 export function defaultZoom(): number {
-  const dpr = window.devicePixelRatio || 1;
-  return Math.max(ZOOM_MIN, Math.round(ZOOM_DEFAULT_DPR_FACTOR * dpr));
+  return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, DEFAULT_ZOOM));
 }
 
 /** Context-gauge fill color for a given used/max ratio. Shared between the

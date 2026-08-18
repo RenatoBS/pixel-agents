@@ -360,7 +360,7 @@ Every agent's context gauge. Fed from `message.usage` on assistant records by `p
 
 ## Office UI
 
-**Rendering**: Game state in imperative `OfficeState` class (not React state). Pixel-perfect: zoom = integer device-pixels-per-sprite-pixel (1x–10x). No `ctx.scale(dpr)`. Default zoom = `Math.round(2 * devicePixelRatio)`. Z-sort all entities by Y. Pan via middle-mouse drag (`panRef`). **Camera follow**: `cameraFollowId` (separate from `selectedAgentId`) smoothly centers camera on the followed agent; set on agent click, cleared on deselection or manual pan.
+**Rendering**: Game state in imperative `OfficeState` class (not React state). Pixel-perfect by default: zoom = device-pixels-per-sprite-pixel (1x–10x), stepping by `ZOOM_STEP` (0.5) via the +/-/Ctrl+scroll controls — half-integer levels stay tile-aligned (`TILE_SIZE` is even) but soften the hairline between individual sprite pixels very slightly, since `getCachedSprite` (spriteCache.ts) bakes each sprite pixel with `fillRect` and the canvas antialiases edges that land on a half device pixel. No `ctx.scale(dpr)`. Default zoom = `DEFAULT_ZOOM` (3.5), fixed regardless of `devicePixelRatio`. Z-sort all entities by Y. Pan via middle-mouse drag (`panRef`). **Camera follow**: `cameraFollowId` (separate from `selectedAgentId`) smoothly centers camera on the followed agent; set on agent click, cleared on deselection or manual pan.
 
 **UI styling**: Pixel art aesthetic — sharp corners (`borderRadius: 0`), solid backgrounds (`#1e1e2e`), `2px solid` borders, hard offset shadows (`2px 2px 0px #0a0a14`, no blur). CSS variables in `index.css` `:root` (`--pixel-bg`, `--pixel-border`, `--pixel-accent`, ...). Pixel font: FS Pixel Sans (`webview-ui/src/fonts/`), loaded via `@font-face`, applied globally.
 

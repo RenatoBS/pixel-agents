@@ -113,7 +113,15 @@ export const CAMERA_FOLLOW_SNAP_THRESHOLD = 0.5;
 // ── Zoom ─────────────────────────────────────────────────────
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 10;
-export const ZOOM_DEFAULT_DPR_FACTOR = 2;
+/** Zoom in/out step, in both directions -- +/- buttons, Ctrl+scroll, and
+ *  keyboard shortcuts all move by this amount. Half-integer levels (1.5x,
+ *  2.5x, ...) stay pixel-tile-aligned (TILE_SIZE is even) but soften the
+ *  hairline between individual sprite pixels very slightly vs. whole-integer
+ *  zoom, since the canvas antialiases the half-device-pixel edges that fall
+ *  at odd source-pixel columns/rows -- see spriteCache.ts's getCachedSprite. */
+export const ZOOM_STEP = 0.5;
+/** Fixed default zoom level on webview load. */
+export const DEFAULT_ZOOM = 3.5;
 export const ZOOM_LEVEL_FADE_DELAY_MS = 1500;
 export const ZOOM_LEVEL_HIDE_DELAY_MS = 2000;
 export const ZOOM_LEVEL_FADE_DURATION_SEC = 0.5;
