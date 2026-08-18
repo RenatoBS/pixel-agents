@@ -55,10 +55,6 @@ export const BUBBLE_FADE_DURATION_SEC = 0.5;
 export const BUBBLE_SITTING_OFFSET_PX = 10;
 export const BUBBLE_VERTICAL_OFFSET_PX = 24;
 export const FALLBACK_FLOOR_COLOR = '#808080';
-/** Small colored square + letter drawn on the top-right of a character's sprite to
- *  show which CLI spawned it (Claude, Cursor, or Codex). Sub-agents never get one --
- *  see the isSubagent check in renderer.ts. */
-export const PROVIDER_BADGE_SIZE_SPRITE_PX = 6;
 
 // ── Rendering - Overlay Colors (canvas, not CSS) ─────────────
 export const SEAT_OWN_COLOR = 'rgba(0, 127, 212, 0.35)';
@@ -79,13 +75,13 @@ export const BUTTON_ICON_COLOR = '#fff';
 export const CANVAS_FALLBACK_TILE_COLOR = '#444';
 export const CANVAS_ERROR_TILE_COLOR = '#FF00FF';
 export const WALL_COLOR = '#3A3A5C';
-// Provider badge colors -- see PROVIDER_BADGE_STYLES for the letter each one pairs with.
+// Provider badge colors -- see PROVIDER_BADGE_STYLES (renderer.ts) for the
+// letter each one pairs with in the Usage modal's per-provider badges. These
+// double as the agent name label color (providerLabelColor below).
 export const PROVIDER_BADGE_CLAUDE_BG = '#7c3aed';
 export const PROVIDER_BADGE_CURSOR_BG = '#2563eb';
 export const PROVIDER_BADGE_CODEX_BG = '#10a37f';
 export const PROVIDER_BADGE_DEFAULT_BG = '#1f2937';
-export const PROVIDER_BADGE_FG = '#ffffff';
-export const PROVIDER_BADGE_SHADOW = 'rgba(0, 0, 0, 0.35)';
 
 /** Text color of the user-assigned name above a character, keyed by CLI. */
 export const PROVIDER_LABEL_COLORS: Record<string, string> = {
@@ -111,8 +107,9 @@ export const CAMERA_FOLLOW_LERP = 0.1;
 export const CAMERA_FOLLOW_SNAP_THRESHOLD = 0.5;
 
 // ── Zoom ─────────────────────────────────────────────────────
-export const ZOOM_MIN = 1;
-export const ZOOM_MAX = 10;
+// ZOOM_MIN, ZOOM_MAX, DEFAULT_ZOOM live in core/src/constants.ts -- the server
+// needs the same bounds/fallback to validate the persisted defaultZoom setting.
+export { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 /** Zoom in/out step, in both directions -- +/- buttons, Ctrl+scroll, and
  *  keyboard shortcuts all move by this amount. Half-integer levels (1.5x,
  *  2.5x, ...) stay pixel-tile-aligned (TILE_SIZE is even) but soften the
@@ -120,8 +117,6 @@ export const ZOOM_MAX = 10;
  *  zoom, since the canvas antialiases the half-device-pixel edges that fall
  *  at odd source-pixel columns/rows -- see spriteCache.ts's getCachedSprite. */
 export const ZOOM_STEP = 0.5;
-/** Fixed default zoom level on webview load. */
-export const DEFAULT_ZOOM = 3.5;
 export const ZOOM_LEVEL_FADE_DELAY_MS = 1500;
 export const ZOOM_LEVEL_HIDE_DELAY_MS = 2000;
 export const ZOOM_LEVEL_FADE_DURATION_SEC = 0.5;
@@ -253,6 +248,8 @@ export const AGENT_LABEL_PANEL_GAP_PX = 6;
 export const CONTEXT_MENU_Z_INDEX = 45;
 export const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 180;
 export const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 200;
+/** Docked to the right edge of the screen -- distance kept from that edge and from top/bottom. */
+export const CONTEXT_MENU_EDGE_MARGIN_PX = 10;
 
 // ── Context Fuel Gauge ──────────────────────────────────────
 /** Window assumed before the runtime reports one (it always does for agents

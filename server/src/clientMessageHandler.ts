@@ -1,3 +1,4 @@
+import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 import { resendAgentActivity } from './agentActivityResend.js';
 import { buildAgentDiagnostics } from './agentDiagnostics.js';
 import type { AgentRuntime } from './agentRuntime.js';
@@ -45,6 +46,7 @@ export interface ClientMessageContext {
 const KEY_SOUND_ENABLED = 'pixel-agents.soundEnabled';
 const KEY_LAST_SEEN_VERSION = 'pixel-agents.lastSeenVersion';
 const KEY_ALWAYS_SHOW_LABELS = 'pixel-agents.alwaysShowLabels';
+const KEY_DEFAULT_ZOOM = 'pixel-agents.defaultZoom';
 const KEY_GHOST_HEADLESS_AGENTS = 'pixel-agents.ghostHeadlessAgents';
 const KEY_WATCH_ALL_SESSIONS = 'pixel-agents.watchAllSessions';
 const KEY_HOOKS_ENABLED = 'pixel-agents.hooksEnabled';
@@ -158,6 +160,14 @@ export function handleClientMessage(
     case 'setAlwaysShowLabels':
       adapter?.setSetting(KEY_ALWAYS_SHOW_LABELS, msg.enabled);
       break;
+
+    case 'setDefaultZoom': {
+      const value = msg.value as number;
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        adapter?.setSetting(KEY_DEFAULT_ZOOM, Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value)));
+      }
+      break;
+    }
 
     case 'setGhostHeadlessAgents':
       adapter?.setSetting(KEY_GHOST_HEADLESS_AGENTS, msg.enabled);
@@ -289,6 +299,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     extensionVersion: process.env.PIXEL_AGENTS_VERSION ?? '',
     watchAllSessions,
     alwaysShowLabels: adapter?.getSetting(KEY_ALWAYS_SHOW_LABELS, false) ?? false,
+    defaultZoom: adapter?.getSetting(KEY_DEFAULT_ZOOM, DEFAULT_ZOOM) ?? DEFAULT_ZOOM,
     ghostHeadlessAgents: adapter?.getSetting(KEY_GHOST_HEADLESS_AGENTS, false) ?? false,
     hooksEnabled,
     hooksInfoShown: adapter?.getSetting(KEY_HOOKS_INFO_SHOWN, false) ?? false,

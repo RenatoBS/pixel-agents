@@ -50,6 +50,7 @@ export type ClientMessage =
   | SetSoundEnabled
   | SetLastSeenVersion
   | SetAlwaysShowLabels
+  | SetDefaultZoom
   | SetGhostHeadlessAgents
   | SetHooksEnabled
   | SetHooksInfoShown
@@ -281,6 +282,7 @@ export interface SettingsLoaded {
   extensionVersion: string;
   watchAllSessions: boolean;
   alwaysShowLabels: boolean;
+  defaultZoom: number;
   ghostHeadlessAgents: boolean;
   hooksEnabled: boolean;
   hooksInfoShown: boolean;
@@ -373,6 +375,11 @@ export interface SetLastSeenVersion {
 export interface SetAlwaysShowLabels {
   type: 'setAlwaysShowLabels';
   enabled: boolean;
+}
+
+export interface SetDefaultZoom {
+  type: 'setDefaultZoom';
+  value: number;
 }
 
 export interface SetGhostHeadlessAgents {

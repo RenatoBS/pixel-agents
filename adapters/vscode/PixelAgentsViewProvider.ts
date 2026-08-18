@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import type { StateAdapter } from '../../core/src/adapter.js';
+import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 import { buildAgentDiagnostics } from '../../server/src/agentDiagnostics.js';
 import { AgentRuntime } from '../../server/src/agentRuntime.js';
 import { AgentStateStore } from '../../server/src/agentStateStore.js';
@@ -56,6 +57,7 @@ import {
   CONFIG_KEY_AUTO_SHOW_PANEL,
   CONFIG_KEY_AUTO_SPAWN_AGENT,
   GLOBAL_KEY_ALWAYS_SHOW_LABELS,
+  GLOBAL_KEY_DEFAULT_ZOOM,
   GLOBAL_KEY_GHOST_HEADLESS_AGENTS,
   GLOBAL_KEY_HOOKS_ENABLED,
   GLOBAL_KEY_HOOKS_INFO_SHOWN,
@@ -347,6 +349,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         this.adapter.setSetting(GLOBAL_KEY_LAST_SEEN_VERSION, message.version as string);
       } else if (message.type === 'setAlwaysShowLabels') {
         this.adapter.setSetting(GLOBAL_KEY_ALWAYS_SHOW_LABELS, message.enabled);
+      } else if (message.type === 'setDefaultZoom') {
+        const value = message.value as number;
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          this.adapter.setSetting(
+            GLOBAL_KEY_DEFAULT_ZOOM,
+            Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value)),
+          );
+        }
       } else if (message.type === 'setGhostHeadlessAgents') {
         this.adapter.setSetting(GLOBAL_KEY_GHOST_HEADLESS_AGENTS, message.enabled);
       } else if (message.type === 'setHooksEnabled') {
@@ -451,6 +461,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           GLOBAL_KEY_ALWAYS_SHOW_LABELS,
           false,
         );
+        const defaultZoom = this.adapter.getSetting<number>(GLOBAL_KEY_DEFAULT_ZOOM, DEFAULT_ZOOM);
         const ghostHeadlessAgents = this.adapter.getSetting<boolean>(
           GLOBAL_KEY_GHOST_HEADLESS_AGENTS,
           false,
@@ -467,6 +478,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           extensionVersion,
           watchAllSessions,
           alwaysShowLabels,
+          defaultZoom,
           ghostHeadlessAgents,
           hooksEnabled,
           hooksInfoShown,
@@ -704,7 +716,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           });
           await vscode.window.showTextDocument(doc, {
             preview: false,
-            viewColumn: vscode.ViewColumn.Beside,
+            viewColumn: vscode.ViewColumn.One,
           });
         }
       } else if (message.type === 'exportLayout') {

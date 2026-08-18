@@ -131,6 +131,7 @@ components:
         - $ref: '#/components/schemas/SetSoundEnabled'
         - $ref: '#/components/schemas/SetLastSeenVersion'
         - $ref: '#/components/schemas/SetAlwaysShowLabels'
+        - $ref: '#/components/schemas/SetDefaultZoom'
         - $ref: '#/components/schemas/SetGhostHeadlessAgents'
         - $ref: '#/components/schemas/SetHooksEnabled'
         - $ref: '#/components/schemas/SetHooksInfoShown'
@@ -673,6 +674,7 @@ components:
         - extensionVersion
         - watchAllSessions
         - alwaysShowLabels
+        - defaultZoom
         - ghostHeadlessAgents
         - hooksEnabled
         - hooksInfoShown
@@ -691,6 +693,8 @@ components:
           type: boolean
         alwaysShowLabels:
           type: boolean
+        defaultZoom:
+          type: number
         ghostHeadlessAgents:
           type: boolean
         hooksEnabled:
@@ -896,6 +900,19 @@ components:
           const: setAlwaysShowLabels
         enabled:
           type: boolean
+
+    SetDefaultZoom:
+      description: >-
+        Persist the zoom level the office canvas should open at next time. Value
+        is clamped server-side to [1, 10] (see ZOOM_MIN/ZOOM_MAX in core/src/constants.ts).
+      type: object
+      additionalProperties: false
+      required: [type, value]
+      properties:
+        type:
+          const: setDefaultZoom
+        value:
+          type: number
 
     SetGhostHeadlessAgents:
       description: >-

@@ -153,7 +153,7 @@ export async function closeBottomPanel(window: Page): Promise<void> {
         for (const frame of window.frames()) {
           if (!frame.url().startsWith('vscode-webview://')) continue;
           try {
-            if ((await frame.locator('button', { hasText: '+ Agent' }).count()) > 0) return true;
+            if ((await frame.locator('button', { hasText: 'Menu' }).count()) > 0) return true;
           } catch {
             // Frame detached mid-check — treat as gone.
           }
@@ -202,7 +202,7 @@ async function findPixelAgentsFrameOnce(window: Page): Promise<Frame | null> {
     try {
       // count() resolves immediately (no waiting); a non-zero count means
       // this is the Pixel Agents frame.
-      const buttonCount = await frame.locator('button', { hasText: '+ Agent' }).count();
+      const buttonCount = await frame.locator('button', { hasText: 'Menu' }).count();
       if (buttonCount === 0) continue;
       const frameElement = await frame.frameElement();
       const box = await frameElement.boundingBox();
@@ -389,7 +389,7 @@ export async function arrangeReviewLayout(window: Page): Promise<void> {
  *
  * VS Code renders WebviewViewProvider content in an <iframe> whose URL
  * starts with "vscode-webview://". Because VS Code can have multiple
- * webviews, we wait until one frame exposes the "+ Agent" button before
+ * webviews, we wait until one frame exposes the "Menu" button before
  * returning it.
  */
 export async function getPixelAgentsFrame(window: Page): Promise<Frame> {
@@ -402,7 +402,7 @@ export async function getPixelAgentsFrame(window: Page): Promise<Frame> {
         return foundFrame !== null;
       },
       {
-        message: 'Pixel Agents webview frame with "+ Agent" button not found',
+        message: 'Pixel Agents webview frame with "Menu" button not found',
         timeout: WEBVIEW_TIMEOUT_MS,
         intervals: [250, 500, 1000],
       },
@@ -416,12 +416,24 @@ export async function getPixelAgentsFrame(window: Page): Promise<Frame> {
 }
 
 /**
- * Click "+ Agent" in the webview, confirm the name prompt, and wait for the
- * launch to be dispatched. Pass `name` to type a display name; omit it to
- * launch unnamed (the historical + Agent behavior).
+ * Open the single bottom-toolbar "Menu" button, revealing the dropdown with
+ * the launch-agent entries plus Layout/Usage/Settings.
+ */
+export async function openBottomMenu(frame: WebviewSurface): Promise<void> {
+  const menuBtn = frame.locator('button', { hasText: 'Menu' });
+  await expect(menuBtn).toBeVisible({ timeout: WEBVIEW_TIMEOUT_MS });
+  await menuBtn.click();
+}
+
+/**
+ * Open the Menu and click "+ Claude" (the default provider), confirm the
+ * name prompt, and wait for the launch to be dispatched. Pass `name` to type
+ * a display name; omit it to launch unnamed (the historical + Agent
+ * behavior).
  */
 export async function clickAddAgent(frame: Frame, name?: string): Promise<void> {
-  const btn = frame.locator('button', { hasText: '+ Agent' });
+  await openBottomMenu(frame);
+  const btn = frame.locator('button', { hasText: '+ Claude' });
   await expect(btn).toBeVisible({ timeout: WEBVIEW_TIMEOUT_MS });
   await btn.click();
 
@@ -446,6 +458,7 @@ async function setCheckbox(modal: Locator, label: string, checked: boolean): Pro
 }
 
 export async function openSettingsModal(frame: WebviewSurface): Promise<Locator> {
+  await openBottomMenu(frame);
   const settingsButton = frame.locator('button', { hasText: 'Settings' });
   await expect(settingsButton).toBeVisible({ timeout: WEBVIEW_TIMEOUT_MS });
   await settingsButton.click();

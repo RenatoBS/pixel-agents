@@ -86,6 +86,9 @@ interface ExtensionMessageState {
   watchAllSessions: boolean;
   setWatchAllSessions: (v: boolean) => void;
   alwaysShowLabels: boolean;
+  /** Persisted zoom level to open the office canvas at, from Settings. Undefined until settingsLoaded arrives. */
+  defaultZoom: number | undefined;
+  setDefaultZoom: (v: number) => void;
   ghostHeadlessAgents: boolean;
   setGhostHeadlessAgents: (v: boolean) => void;
   hooksEnabled: boolean;
@@ -132,6 +135,9 @@ export function useExtensionMessages(
   const [extensionVersion, setExtensionVersion] = useState('');
   const [watchAllSessions, setWatchAllSessions] = useState(false);
   const [alwaysShowLabels, setAlwaysShowLabels] = useState(false);
+  // Undefined until settingsLoaded arrives -- callers fall back to the fixed
+  // DEFAULT_ZOOM constant until the persisted value (if any) shows up.
+  const [defaultZoom, setDefaultZoomState] = useState<number | undefined>(undefined);
   const [ghostHeadlessAgents, setGhostHeadlessAgentsState] = useState(false);
   const [hooksEnabled, setHooksEnabled] = useState(true);
   const [hooksInfoShown, setHooksInfoShown] = useState(true);
@@ -144,6 +150,11 @@ export function useExtensionMessages(
   const applyGhostHeadlessAgents = useCallback((enabled: boolean) => {
     setGhostHeadlessAgentsState(enabled);
     setRendererGhostHeadlessAgents(enabled);
+  }, []);
+
+  const setDefaultZoom = useCallback((value: number) => {
+    setDefaultZoomState(value);
+    transport.send({ type: 'setDefaultZoom', value });
   }, []);
 
   // Track whether initial layout has been loaded (ref to avoid re-render)
@@ -665,6 +676,9 @@ export function useExtensionMessages(
         if (typeof msg.alwaysShowLabels === 'boolean') {
           setAlwaysShowLabels(msg.alwaysShowLabels as boolean);
         }
+        if (typeof msg.defaultZoom === 'number') {
+          setDefaultZoomState(msg.defaultZoom as number);
+        }
         if (typeof msg.ghostHeadlessAgents === 'boolean') {
           applyGhostHeadlessAgents(msg.ghostHeadlessAgents as boolean);
         }
@@ -764,6 +778,8 @@ export function useExtensionMessages(
     watchAllSessions,
     setWatchAllSessions,
     alwaysShowLabels,
+    defaultZoom,
+    setDefaultZoom,
     ghostHeadlessAgents,
     setGhostHeadlessAgents: applyGhostHeadlessAgents,
     hooksEnabled,

@@ -2,12 +2,15 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 import { CONFIG_FILE_NAME, LAYOUT_FILE_DIR } from './constants.js';
 
 export interface AdapterSettings {
   soundEnabled: boolean;
   lastSeenVersion: string;
   alwaysShowLabels: boolean;
+  /** Zoom level the office canvas opens at. Clamped to [ZOOM_MIN, ZOOM_MAX]. */
+  defaultZoom: number;
   ghostHeadlessAgents: boolean;
   watchAllSessions: boolean;
   hooksEnabled: boolean;
@@ -21,6 +24,7 @@ export const ADAPTER_SETTING_KEYS = [
   'soundEnabled',
   'lastSeenVersion',
   'alwaysShowLabels',
+  'defaultZoom',
   'ghostHeadlessAgents',
   'watchAllSessions',
   'hooksEnabled',
@@ -44,6 +48,7 @@ const DEFAULT_ADAPTER_SETTINGS: AdapterSettings = {
   soundEnabled: true,
   lastSeenVersion: '',
   alwaysShowLabels: false,
+  defaultZoom: DEFAULT_ZOOM,
   ghostHeadlessAgents: false,
   watchAllSessions: false,
   hooksEnabled: true,
@@ -96,6 +101,10 @@ function parseAdapterSettings(raw: unknown): AdapterSettings {
       typeof obj.alwaysShowLabels === 'boolean'
         ? obj.alwaysShowLabels
         : DEFAULT_ADAPTER_SETTINGS.alwaysShowLabels,
+    defaultZoom:
+      typeof obj.defaultZoom === 'number' && Number.isFinite(obj.defaultZoom)
+        ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, obj.defaultZoom))
+        : DEFAULT_ADAPTER_SETTINGS.defaultZoom,
     ghostHeadlessAgents:
       typeof obj.ghostHeadlessAgents === 'boolean'
         ? obj.ghostHeadlessAgents

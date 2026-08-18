@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 
+import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP } from '../constants.js';
 import { isSoundEnabled, setSoundEnabled } from '../notificationSound.js';
 import { isBrowserRuntime } from '../runtime.js';
 import { transport } from '../transport/index.js';
@@ -18,6 +19,9 @@ interface SettingsModalProps {
   /** Whether headless agents (adopted, no terminal to focus) render translucent. */
   ghostHeadlessAgents: boolean;
   onToggleGhostHeadlessAgents: () => void;
+  /** Zoom level the office canvas opens at next time. */
+  defaultZoom: number;
+  onDefaultZoomChange: (zoom: number) => void;
   externalAssetDirectories: string[];
   watchAllSessions: boolean;
   onToggleWatchAllSessions: () => void;
@@ -43,6 +47,8 @@ export function SettingsModal({
   onToggleAlwaysShowOverlay,
   ghostHeadlessAgents,
   onToggleGhostHeadlessAgents,
+  defaultZoom,
+  onDefaultZoomChange,
   externalAssetDirectories,
   watchAllSessions,
   onToggleWatchAllSessions,
@@ -202,6 +208,32 @@ export function SettingsModal({
       {showAreasAvailable && (
         <Checkbox label="Show Areas" checked={showAreas} onChange={onToggleShowAreas} />
       )}
+      <div className="flex items-center justify-between py-4 px-10 gap-8">
+        <span className="text-sm">Default Zoom</span>
+        <div className="flex items-center gap-4">
+          <Button
+            variant="default"
+            size="icon"
+            onClick={() => onDefaultZoomChange(Math.max(ZOOM_MIN, defaultZoom - ZOOM_STEP))}
+            disabled={defaultZoom <= ZOOM_MIN}
+            title="Decrease default zoom"
+          >
+            -
+          </Button>
+          <span className="text-sm w-32 text-center" data-testid="default-zoom-value">
+            {defaultZoom}x
+          </span>
+          <Button
+            variant="default"
+            size="icon"
+            onClick={() => onDefaultZoomChange(Math.min(ZOOM_MAX, defaultZoom + ZOOM_STEP))}
+            disabled={defaultZoom >= ZOOM_MAX}
+            title="Increase default zoom"
+          >
+            +
+          </Button>
+        </div>
+      </div>
       <Checkbox label="Debug View" checked={isDebugMode} onChange={onToggleDebugMode} />
     </Modal>
   );

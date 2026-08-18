@@ -19,6 +19,7 @@ import { Modal } from './components/ui/Modal.js';
 import { UsageModal } from './components/UsageModal.js';
 import { VersionIndicator } from './components/VersionIndicator.js';
 import { ZoomControls } from './components/ZoomControls.js';
+import { DEFAULT_ZOOM } from './constants.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard.js';
 import { useExtensionMessages } from './hooks/useExtensionMessages.js';
@@ -101,6 +102,8 @@ function App() {
     watchAllSessions,
     setWatchAllSessions,
     alwaysShowLabels,
+    defaultZoom,
+    setDefaultZoom,
     ghostHeadlessAgents,
     setGhostHeadlessAgents,
     hooksEnabled,
@@ -139,6 +142,17 @@ function App() {
   useEffect(() => {
     setAlwaysShowOverlay(alwaysShowLabels);
   }, [alwaysShowLabels]);
+
+  // Apply the persisted default zoom once settingsLoaded arrives. editor.zoom
+  // starts at the fixed DEFAULT_ZOOM constant (settingsLoaded is an async
+  // round-trip); this jumps it to the user's saved choice as soon as it shows
+  // up. defaultZoom never changes again after the initial load, so this only
+  // ever fires once per connection -- it never fights a manual zoom.
+  useEffect(() => {
+    if (defaultZoom === undefined) return;
+    editor.handleZoomChange(defaultZoom);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultZoom]);
 
   const handleToggleDebugMode = useCallback(() => setIsDebugMode((prev) => !prev), []);
   const handleToggleAlwaysShowOverlay = useCallback(() => {
@@ -624,6 +638,8 @@ function App() {
         onToggleAlwaysShowOverlay={handleToggleAlwaysShowOverlay}
         ghostHeadlessAgents={ghostHeadlessAgents}
         onToggleGhostHeadlessAgents={handleToggleGhostHeadlessAgents}
+        defaultZoom={defaultZoom ?? DEFAULT_ZOOM}
+        onDefaultZoomChange={setDefaultZoom}
         externalAssetDirectories={externalAssetDirectories}
         watchAllSessions={watchAllSessions}
         onToggleWatchAllSessions={() => {

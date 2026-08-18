@@ -63,6 +63,7 @@ import {
   closeBottomPanel,
   getPixelAgentsFrame,
   getSettingChecked,
+  openBottomMenu,
   openPixelAgentsPanel,
   setSettings,
 } from '../../../helpers/webview';
@@ -1651,6 +1652,7 @@ test.describe('Hooks ON / lifecycle', () => {
 
     // Enter edit mode.
     narrator.step('entering Layout mode');
+    await openBottomMenu(frame);
     const layoutButton = frame.locator('button', { hasText: 'Layout' });
     await expect(layoutButton).toBeVisible({ timeout: 15_000 });
     await layoutButton.click();

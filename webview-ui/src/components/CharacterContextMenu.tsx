@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 
 import {
+  CONTEXT_MENU_EDGE_MARGIN_PX,
   CONTEXT_MENU_ESTIMATED_HEIGHT_PX,
-  CONTEXT_MENU_ESTIMATED_WIDTH_PX,
   CONTEXT_MENU_Z_INDEX,
 } from '../constants.js';
 import type { Character } from '../office/types.js';
@@ -69,14 +69,19 @@ export function CharacterContextMenu({
   const canGoToSeat = !isSub && !!character.seatId;
   const canClose = !isSub;
 
-  const left = Math.min(menu.x, Math.max(0, window.innerWidth - CONTEXT_MENU_ESTIMATED_WIDTH_PX));
-  const top = Math.min(menu.y, Math.max(0, window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT_PX));
+  // Docked to the right edge of the screen instead of at the cursor -- vertical
+  // position still follows the click, clamped so the panel never runs off the
+  // top or bottom edge.
+  const top = Math.min(
+    Math.max(menu.y, CONTEXT_MENU_EDGE_MARGIN_PX),
+    Math.max(CONTEXT_MENU_EDGE_MARGIN_PX, window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT_PX),
+  );
 
   return (
     <div
       ref={menuRef}
       className="fixed pixel-panel p-4 min-w-160"
-      style={{ left, top, zIndex: CONTEXT_MENU_Z_INDEX }}
+      style={{ right: CONTEXT_MENU_EDGE_MARGIN_PX, top, zIndex: CONTEXT_MENU_Z_INDEX }}
       data-testid="character-context-menu"
       data-agent-id={character.id}
     >

@@ -37,10 +37,6 @@ import {
   PROVIDER_BADGE_CLAUDE_BG,
   PROVIDER_BADGE_CODEX_BG,
   PROVIDER_BADGE_CURSOR_BG,
-  PROVIDER_BADGE_DEFAULT_BG,
-  PROVIDER_BADGE_FG,
-  PROVIDER_BADGE_SHADOW,
-  PROVIDER_BADGE_SIZE_SPRITE_PX,
   ROTATE_BUTTON_BG,
   SEAT_AVAILABLE_COLOR,
   SEAT_BUSY_COLOR,
@@ -355,44 +351,17 @@ interface ZDrawable {
 
 // ── Provider badge ──────────────────────────────────────────────
 //
-// Small colored square with a letter, drawn on the top-right corner of a
-// character's sprite so users can tell which CLI spawned it apart at a glance.
-// Uses integer device pixels (zoom-multiplied) to stay pixel-perfect, matching
-// the rest of this renderer.
-
-// Exported so the Usage modal's per-provider badges (webview-ui/src/components/
-// UsageModal.tsx) stay visually identical to the on-canvas ones instead of
-// keeping a second, driftable copy of the same bg/letter mapping.
+// Per-CLI colored square + letter, kept only for the Usage modal's
+// per-provider badges (webview-ui/src/components/UsageModal.tsx). It used to
+// also render on the top-right corner of each character's sprite, but that
+// on-canvas badge was removed in favor of the name label above the
+// character, which already carries the same provider color (see
+// providerLabelColor in constants.ts).
 export const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
   claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'A' }, // Anthropic, purple
   cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'C' }, // Cursor, blue
   codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'G' }, // GPT/Codex, green
 };
-
-function drawProviderBadge(
-  ctx: CanvasRenderingContext2D,
-  providerId: string,
-  x: number,
-  y: number,
-  zoom: number,
-): void {
-  const style = PROVIDER_BADGE_STYLES[providerId] ?? {
-    bg: PROVIDER_BADGE_DEFAULT_BG,
-    letter: providerId.charAt(0).toUpperCase(),
-  };
-  const size = zoom * PROVIDER_BADGE_SIZE_SPRITE_PX;
-  ctx.save();
-  ctx.fillStyle = style.bg;
-  ctx.fillRect(x, y, size, size);
-  ctx.fillStyle = PROVIDER_BADGE_SHADOW;
-  ctx.fillRect(x, y + size - zoom, size, zoom);
-  ctx.fillStyle = PROVIDER_BADGE_FG;
-  ctx.font = `bold ${Math.max(zoom * 4, 8)}px monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(style.letter, x + size / 2, y + size / 2 + zoom * 0.2);
-  ctx.restore();
-}
 
 /** @internal */
 export function renderScene(
@@ -506,23 +475,6 @@ export function renderScene(
       },
     });
 
-    // Provider badge overlay (top-right corner of the sprite). Drawn on every
-    // top-level agent -- including Claude -- so all three CLIs stay visually
-    // distinguishable at a glance; legacy/unspecified providerId defaults to
-    // 'claude'. Sub-agents (Task subtasks) never get one: they have no
-    // providerId of their own and inherit the parent's animation, not its
-    // identity, so a badge there would be a guess rather than a fact.
-    if (!ch.isSubagent) {
-      const badgeDrawX = drawX + cached.width - zoom * PROVIDER_BADGE_SIZE_SPRITE_PX;
-      const badgeDrawY = drawY + zoom * 2;
-      const badgeProviderId = ch.providerId ?? 'claude';
-      drawables.push({
-        zY: charZY + 0.5, // just in front of the character body
-        draw: (c) => {
-          drawProviderBadge(c, badgeProviderId, badgeDrawX, badgeDrawY, zoom);
-        },
-      });
-    }
   }
 
   // ── Pets ──────────────────────────────────────────────

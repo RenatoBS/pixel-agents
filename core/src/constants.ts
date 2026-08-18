@@ -25,3 +25,12 @@ export const TRANSPORT_STATE_CONNECTING = 'connecting';
 export const TRANSPORT_STATE_CONNECTED = 'connected';
 export const TRANSPORT_STATE_RECONNECTING = 'reconnecting';
 export const TRANSPORT_STATE_DISCONNECTED = 'disconnected';
+
+// ── Zoom ─────────────────────────────────────────────────────
+// Bounds shared between the server (clamping/validating the persisted
+// defaultZoom setting) and the webview (zoom UI bounds, fallback default).
+
+export const ZOOM_MIN = 1;
+export const ZOOM_MAX = 10;
+/** Fixed factory default zoom level, used until the user picks their own in Settings. */
+export const DEFAULT_ZOOM = 3.5;

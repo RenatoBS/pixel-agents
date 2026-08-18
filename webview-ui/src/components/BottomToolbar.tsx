@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import type { LaunchProviderId } from '../constants.js';
+import { LAUNCH_PROVIDERS, type LaunchProviderId } from '../constants.js';
 import type { WorkspaceFolder } from '../hooks/useExtensionMessages.js';
 import { isBrowserRuntime } from '../runtime.js';
 import { transport } from '../transport/index.js';
@@ -34,27 +34,27 @@ export function BottomToolbar({
   onToggleUsage,
   workspaceFolders,
 }: BottomToolbarProps) {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isFolderPickerOpen, setIsFolderPickerOpen] = useState(false);
-  const [isProviderMenuOpen, setIsProviderMenuOpen] = useState(false);
   const [isNamePromptOpen, setIsNamePromptOpen] = useState(false);
   const [launchProvider, setLaunchProvider] = useState<LaunchProviderId>('claude');
-  const folderPickerRef = useRef<HTMLDivElement>(null);
-  // Remembers the provider choice made in the hover menu (or the plain Claude
-  // default from a primary click) so the name prompt / folder picker can
-  // finish the launch.
+  const menuRef = useRef<HTMLDivElement>(null);
+  // Remembers the provider choice made in the menu so the name prompt / folder
+  // picker can finish the launch.
   const pendingLaunchRef = useRef<LaunchOptions>({ providerId: 'claude' });
-  // Close folder picker / provider menu on outside click
+
+  // Close the menu / folder picker on outside click
   useEffect(() => {
-    if (!isFolderPickerOpen && !isProviderMenuOpen) return;
+    if (!isMenuOpen && !isFolderPickerOpen) return;
     const handleClick = (e: MouseEvent) => {
-      if (folderPickerRef.current && !folderPickerRef.current.contains(e.target as Node)) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setIsMenuOpen(false);
         setIsFolderPickerOpen(false);
-        setIsProviderMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
-  }, [isFolderPickerOpen, isProviderMenuOpen]);
+  }, [isMenuOpen, isFolderPickerOpen]);
 
   const hasMultipleFolders = workspaceFolders.length > 1;
 
@@ -70,7 +70,7 @@ export function BottomToolbar({
   const beginLaunch = (providerId: ProviderChoice): void => {
     pendingLaunchRef.current = { providerId };
     setLaunchProvider(providerId);
-    setIsProviderMenuOpen(false);
+    setIsMenuOpen(false);
     setIsFolderPickerOpen(false);
     setIsNamePromptOpen(true);
   };
@@ -90,98 +90,74 @@ export function BottomToolbar({
     }
   };
 
-  const handleAgentClick = () => {
-    beginLaunch('claude');
-  };
-
-  const handleAgentHover = () => {
-    if (!isFolderPickerOpen && !isNamePromptOpen) {
-      setIsProviderMenuOpen(true);
-    }
-  };
-
-  const handleAgentLeave = () => {
-    if (!isFolderPickerOpen) {
-      setIsProviderMenuOpen(false);
-    }
-  };
-
   const handleFolderSelect = (folder: WorkspaceFolder) => {
     setIsFolderPickerOpen(false);
     sendLaunch(pendingLaunchRef.current, folder.path);
   };
 
-  /** Pick a provider from the hover menu. Claude's plain click path stays on
-   *  handleAgentClick for the fast, no-menu-interaction default. */
-  const handleProviderSelect = (providerId: ProviderChoice) => {
-    beginLaunch(providerId);
+  const handleToggleEditMode = () => {
+    setIsMenuOpen(false);
+    onToggleEditMode();
+  };
+
+  const handleToggleUsage = () => {
+    setIsMenuOpen(false);
+    onToggleUsage();
+  };
+
+  const handleToggleSettings = () => {
+    setIsMenuOpen(false);
+    onToggleSettings();
   };
 
   return (
     <>
-      <div className="absolute bottom-10 left-10 z-20 flex items-center gap-4 pixel-panel p-4">
-        {/* Hide + Agent in standalone browser mode (no terminal to interact with) */}
-        {!isBrowserRuntime && (
-          <div
-            ref={folderPickerRef}
-            className="relative"
-            onMouseEnter={handleAgentHover}
-            onMouseLeave={handleAgentLeave}
+      <div className="absolute bottom-10 left-10 z-20" ref={menuRef}>
+        <div className="relative">
+          <Button
+            variant="accent"
+            onClick={() => setIsMenuOpen((open) => !open)}
+            className={isMenuOpen ? 'bg-accent-bright' : 'bg-accent hover:bg-accent-bright'}
           >
-            <Button
-              variant="accent"
-              onClick={handleAgentClick}
-              className={
-                isFolderPickerOpen || isProviderMenuOpen || isNamePromptOpen
-                  ? 'bg-accent-bright'
-                  : 'bg-accent hover:bg-accent-bright'
-              }
+            Menu
+          </Button>
+          <Dropdown isOpen={isMenuOpen} className="min-w-160">
+            {/* Hide launch options in standalone browser mode (no terminal to interact with) */}
+            {!isBrowserRuntime && (
+              <>
+                {LAUNCH_PROVIDERS.map((provider) => (
+                  <DropdownItem key={provider.id} onClick={() => beginLaunch(provider.id)}>
+                    + {provider.label}
+                  </DropdownItem>
+                ))}
+                <div className="border-t-2 border-border my-4" />
+              </>
+            )}
+            <DropdownItem onClick={handleToggleEditMode} className={isEditMode ? 'bg-active-bg' : ''}>
+              Layout
+            </DropdownItem>
+            <DropdownItem onClick={handleToggleUsage} className={isUsageOpen ? 'bg-active-bg' : ''}>
+              Usage
+            </DropdownItem>
+            <DropdownItem
+              onClick={handleToggleSettings}
+              className={isSettingsOpen ? 'bg-active-bg' : ''}
             >
-              + Agent
-            </Button>
-            <Dropdown isOpen={isProviderMenuOpen} className="min-w-160">
-              <DropdownItem onClick={() => handleProviderSelect('claude')}>
-                Claude Code
+              Settings
+            </DropdownItem>
+          </Dropdown>
+          <Dropdown isOpen={isFolderPickerOpen} className="min-w-128">
+            {workspaceFolders.map((folder) => (
+              <DropdownItem
+                key={folder.path}
+                onClick={() => handleFolderSelect(folder)}
+                className="text-base"
+              >
+                {folder.name}
               </DropdownItem>
-              <DropdownItem onClick={() => handleProviderSelect('cursor')}>
-                Cursor Agent
-              </DropdownItem>
-              <DropdownItem onClick={() => handleProviderSelect('codex')}>Codex</DropdownItem>
-            </Dropdown>
-            <Dropdown isOpen={isFolderPickerOpen} className="min-w-128">
-              {workspaceFolders.map((folder) => (
-                <DropdownItem
-                  key={folder.path}
-                  onClick={() => handleFolderSelect(folder)}
-                  className="text-base"
-                >
-                  {folder.name}
-                </DropdownItem>
-              ))}
-            </Dropdown>
-          </div>
-        )}
-        <Button
-          variant={isEditMode ? 'active' : 'default'}
-          onClick={onToggleEditMode}
-          title="Edit office layout"
-        >
-          Layout
-        </Button>
-        <Button
-          variant={isUsageOpen ? 'active' : 'default'}
-          onClick={onToggleUsage}
-          title="View context usage across Claude, Cursor, and Codex agents"
-        >
-          Usage
-        </Button>
-        <Button
-          variant={isSettingsOpen ? 'active' : 'default'}
-          onClick={onToggleSettings}
-          title="Settings"
-        >
-          Settings
-        </Button>
+            ))}
+          </Dropdown>
+        </div>
       </div>
       <LaunchAgentModal
         isOpen={isNamePromptOpen}
