@@ -158,3 +158,61 @@ export function buildAgentSummaryMarkdown(agentId: number, store: AgentStateStor
 
   return lines.join('\n');
 }
+
+/**
+ * Build a read-only, human-readable rendering of an agent's ENTIRE
+ * conversation -- every user prompt and assistant reply, in order -- for the
+ * "Open conversation (tab)" context-menu action. Unlike `buildAgentSummaryMarkdown`
+ * (folder/session overview + only the most recent exchange), this walks the
+ * whole transcript forward and skips tool-use/tool-result-only turns. Best
+ * effort: a malformed line is silently skipped rather than aborting the read.
+ * Shared by the VS Code adapter (opens it as a new editor tab); standalone
+ * has no surface for it yet.
+ */
+export function buildAgentTranscriptMarkdown(
+  agentId: number,
+  store: AgentStateStore,
+): string | null {
+  const agent = store.get(agentId);
+  if (!agent) return null;
+
+  const title = agent.label || agent.agentName || `Agent ${agentId}`;
+  const lines: string[] = [`# ${title}`, ''];
+
+  if (!agent.jsonlFile || !fs.existsSync(agent.jsonlFile)) {
+    lines.push('_No conversation transcript found yet._');
+    return lines.join('\n');
+  }
+
+  let text: string;
+  try {
+    text = fs.readFileSync(agent.jsonlFile, 'utf8');
+  } catch {
+    lines.push('_Conversation transcript could not be read._');
+    return lines.join('\n');
+  }
+
+  let turnCount = 0;
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    let record: TranscriptRecord;
+    try {
+      record = JSON.parse(line) as TranscriptRecord;
+    } catch {
+      continue;
+    }
+    const content = record.message?.content ?? record.content;
+    if (record.type !== 'user' && record.type !== 'assistant') continue;
+    const plain = extractPlainText(content);
+    if (!plain) continue;
+    const heading = record.type === 'user' ? 'User' : 'Assistant';
+    lines.push(`## ${heading}`, '', plain, '');
+    turnCount++;
+  }
+
+  if (turnCount === 0) {
+    lines.push('_No conversation text found (tool-only transcript so far)._');
+  }
+
+  return lines.join('\n');
+}

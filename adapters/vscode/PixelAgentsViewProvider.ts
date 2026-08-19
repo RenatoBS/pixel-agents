@@ -8,7 +8,7 @@ import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 import { buildAgentDiagnostics } from '../../server/src/agentDiagnostics.js';
 import { AgentRuntime } from '../../server/src/agentRuntime.js';
 import { AgentStateStore } from '../../server/src/agentStateStore.js';
-import { buildAgentSummaryMarkdown } from '../../server/src/agentSummary.js';
+import { buildAgentSummaryMarkdown, buildAgentTranscriptMarkdown } from '../../server/src/agentSummary.js';
 import type {
   LoadedAssets,
   LoadedCharacterSprites,
@@ -210,14 +210,35 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
   /** Reveal the agent's integrated terminal, or its lead's when this agent is a teammate. */
   private showAgentTerminal(agent: { terminalRef?: vscode.Terminal; leadAgentId?: number }): void {
-    if (agent.terminalRef) {
-      agent.terminalRef.show();
-      return;
-    }
+    this.resolveAgentTerminal(agent)?.show();
+  }
+
+  /** The agent's own integrated terminal, or its lead's when this agent is a teammate. */
+  private resolveAgentTerminal(agent: {
+    terminalRef?: vscode.Terminal;
+    leadAgentId?: number;
+  }): vscode.Terminal | undefined {
+    if (agent.terminalRef) return agent.terminalRef;
     if (agent.leadAgentId !== undefined) {
-      const lead = this.store.get(agent.leadAgentId);
-      lead?.terminalRef?.show();
+      return this.store.get(agent.leadAgentId)?.terminalRef;
     }
+    return undefined;
+  }
+
+  /**
+   * Move the agent's integrated terminal (the live Claude/Cursor/Codex CLI)
+   * into an editor-area tab, so it sits alongside file tabs instead of the
+   * bottom panel. `workbench.action.terminal.moveToEditor` acts on whichever
+   * terminal is currently active, so the terminal is shown/focused first.
+   */
+  private async openAgentTerminalInEditorTab(agent: {
+    terminalRef?: vscode.Terminal;
+    leadAgentId?: number;
+  }): Promise<void> {
+    const terminal = this.resolveAgentTerminal(agent);
+    if (!terminal) return;
+    terminal.show();
+    await vscode.commands.executeCommand('workbench.action.terminal.moveToEditor');
   }
 
   private initServer(): void {
@@ -300,6 +321,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       } else if (message.type === 'focusAgent') {
         const agent = this.store.get(message.id);
         if (agent) {
+          if (message.target === 'editorTab') {
+            await this.openAgentTerminalInEditorTab(agent);
+            return;
+          }
           // The companion UI (e.g. claude-vscode.sidebar.open) can only reveal
           // whatever conversation it's currently showing -- the official Claude
           // Code extension has no command that targets a session by id, so
@@ -709,6 +734,18 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         }
       } else if (message.type === 'openAgentSummary') {
         const markdown = buildAgentSummaryMarkdown(message.id as number, this.store);
+        if (markdown) {
+          const doc = await vscode.workspace.openTextDocument({
+            content: markdown,
+            language: 'markdown',
+          });
+          await vscode.window.showTextDocument(doc, {
+            preview: false,
+            viewColumn: vscode.ViewColumn.One,
+          });
+        }
+      } else if (message.type === 'openAgentTranscript') {
+        const markdown = buildAgentTranscriptMarkdown(message.id as number, this.store);
         if (markdown) {
           const doc = await vscode.workspace.openTextDocument({
             content: markdown,

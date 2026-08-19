@@ -4,10 +4,12 @@ import { Button } from '../../components/ui/Button.js';
 import {
   AGENT_LABEL_PANEL_GAP_PX,
   AGENT_LABEL_VERTICAL_LIFT_PX,
+  AGENT_NAME_LABEL_TEXT_SHADOW,
   CHARACTER_SITTING_OFFSET_PX,
   CONTEXT_GAUGE_BG,
   CONTEXT_GAUGE_HEIGHT_PX,
   CONTEXT_GAUGE_WIDTH_PX,
+  providerDisplayLabel,
   providerLabelColor,
   TEAM_LEAD_COLOR,
   TEAM_ROLE_COLOR,
@@ -82,7 +84,10 @@ export function ToolOverlay({
         const isSelected = selectedId === id;
         const isHovered = hoveredId === id;
         const isSub = ch.isSubagent;
-        const hasLabel = !!ch.label && !isSub;
+        // Every non-sub-agent character shows a name -- the user-assigned
+        // label, or the underlying CLI's name when none was set.
+        const hasLabel = !isSub;
+        const displayLabel = ch.label || providerDisplayLabel(ch.providerId);
         const showPanel = alwaysShowOverlay || isSelected || isHovered;
 
         // Activity panel: hovered, selected, or always-show. A user-assigned
@@ -112,15 +117,16 @@ export function ToolOverlay({
             >
               {hasLabel && (
                 <div
-                  className="pixel-panel px-8 py-2 whitespace-nowrap max-w-2xs overflow-hidden text-ellipsis text-sm"
+                  className="whitespace-nowrap max-w-2xs overflow-hidden text-ellipsis text-sm"
                   style={{
                     transform: `translateY(-${AGENT_LABEL_VERTICAL_LIFT_PX}px)`,
                     fontWeight: 'bold',
                     color: providerLabelColor(ch.providerId),
+                    textShadow: AGENT_NAME_LABEL_TEXT_SHADOW,
                   }}
                   data-testid="agent-label"
                 >
-                  {ch.label}
+                  {displayLabel}
                 </div>
               )}
             </div>
@@ -178,7 +184,7 @@ export function ToolOverlay({
           >
             {hasLabel && (
               <div
-                className="pixel-panel px-8 py-2 whitespace-nowrap max-w-2xs overflow-hidden text-ellipsis text-sm"
+                className="whitespace-nowrap max-w-2xs overflow-hidden text-ellipsis text-sm"
                 style={{
                   position: 'absolute',
                   bottom: '100%',
@@ -187,10 +193,11 @@ export function ToolOverlay({
                   marginBottom: AGENT_LABEL_PANEL_GAP_PX + AGENT_LABEL_VERTICAL_LIFT_PX,
                   fontWeight: 'bold',
                   color: providerLabelColor(ch.providerId),
+                  textShadow: AGENT_NAME_LABEL_TEXT_SHADOW,
                 }}
                 data-testid="agent-label"
               >
-                {ch.label}
+                {displayLabel}
               </div>
             )}
             <div className="flex items-center border-border px-8 pt-2 pb-4 gap-5 pixel-panel whitespace-nowrap max-w-2xs">

@@ -54,7 +54,7 @@ function getOfficeState(): OfficeState {
   return officeStateRef.current;
 }
 
-function sendFocusAgent(agentId: number, target?: 'terminal' | 'conversation'): void {
+function sendFocusAgent(agentId: number, target?: 'terminal' | 'conversation' | 'editorTab'): void {
   const os = getOfficeState();
   const meta = os.subagentMeta.get(agentId);
   const focusId = meta ? meta.parentAgentId : agentId;
@@ -310,10 +310,20 @@ function App() {
     sendFocusAgent(agentId, 'terminal');
   }, []);
 
+  const handleOpenInEditorTab = useCallback((agentId: number) => {
+    sendFocusAgent(agentId, 'editorTab');
+  }, []);
+
   const handleOpenSummary = useCallback((agentId: number) => {
     const os = getOfficeState();
     const meta = os.subagentMeta.get(agentId);
     transport.send({ type: 'openAgentSummary', id: meta ? meta.parentAgentId : agentId });
+  }, []);
+
+  const handleOpenTranscript = useCallback((agentId: number) => {
+    const os = getOfficeState();
+    const meta = os.subagentMeta.get(agentId);
+    transport.send({ type: 'openAgentTranscript', id: meta ? meta.parentAgentId : agentId });
   }, []);
 
   const officeState = getOfficeState();
@@ -668,6 +678,8 @@ function App() {
           onOpenConversation={handleOpenConversation}
           onFocusTerminal={handleFocusTerminal}
           onOpenSummary={handleOpenSummary}
+          onOpenTranscript={handleOpenTranscript}
+          onOpenInEditorTab={handleOpenInEditorTab}
           onRename={handleRenameAgent}
           onChangeAppearance={handleChangeAppearance}
           onGoToSeat={handleGoToSeat}

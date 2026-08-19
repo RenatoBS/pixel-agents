@@ -63,7 +63,8 @@ export type ClientMessage =
   | SaveAreaMappings
   | SetShowAreas
   | RequestDiagnostics
-  | OpenAgentSummary;
+  | OpenAgentSummary
+  | OpenAgentTranscript;
 
 export interface ProviderCapabilities {
   type: 'providerCapabilities';
@@ -333,7 +334,7 @@ export interface FocusAgent {
   target?: FocusAgentTarget;
 }
 
-export type FocusAgentTarget = 'terminal' | 'conversation';
+export type FocusAgentTarget = 'terminal' | 'conversation' | 'editorTab';
 
 export interface CloseAgent {
   type: 'closeAgent';
@@ -439,5 +440,10 @@ export interface RequestDiagnostics {
 
 export interface OpenAgentSummary {
   type: 'openAgentSummary';
+  id: number;
+}
+
+export interface OpenAgentTranscript {
+  type: 'openAgentTranscript';
   id: number;
 }

@@ -138,6 +138,10 @@ export async function launchNewTerminal(
     linesProcessed: 0,
     seenUnknownRecordTypes: new Set(),
     folderName,
+    // Left undefined when the user skips the name prompt -- the webview
+    // (ToolOverlay) falls back to the CLI's short name (e.g. "Claude") for
+    // display, covering this and every other way an agent can appear
+    // (external adoption, restore) from one place.
     label: label?.trim() || undefined,
     hookDelivered: false,
     contextTokens: 0,

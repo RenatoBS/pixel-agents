@@ -102,6 +102,18 @@ export const LAUNCH_PROVIDERS = [
 
 export type LaunchProviderId = (typeof LAUNCH_PROVIDERS)[number]['id'];
 
+/** Fallback name shown above a character when the user hasn't set one --
+ *  the underlying CLI's name (e.g. "Claude", "Cursor"), so no agent ever
+ *  renders nameless. */
+export function providerDisplayLabel(providerId?: string): string {
+  return LAUNCH_PROVIDERS.find((p) => p.id === providerId)?.label ?? LAUNCH_PROVIDERS[0].label;
+}
+
+/** Outline behind the name label above a character now that it renders as
+ *  plain text (no background panel) over a variable-color floor. */
+export const AGENT_NAME_LABEL_TEXT_SHADOW =
+  '1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000';
+
 // ── Camera ───────────────────────────────────────────────────
 export const CAMERA_FOLLOW_LERP = 0.1;
 export const CAMERA_FOLLOW_SNAP_THRESHOLD = 0.5;

@@ -22,6 +22,8 @@ interface CharacterContextMenuProps {
   onOpenConversation: (id: number) => void;
   onFocusTerminal: (id: number) => void;
   onOpenSummary: (id: number) => void;
+  onOpenTranscript: (id: number) => void;
+  onOpenInEditorTab: (id: number) => void;
   onRename: (id: number) => void;
   onChangeAppearance: (id: number) => void;
   onGoToSeat: (id: number) => void;
@@ -35,6 +37,8 @@ export function CharacterContextMenu({
   onOpenConversation,
   onFocusTerminal,
   onOpenSummary,
+  onOpenTranscript,
+  onOpenInEditorTab,
   onRename,
   onChangeAppearance,
   onGoToSeat,
@@ -63,18 +67,19 @@ export function CharacterContextMenu({
   const isSub = character.isSubagent;
   const canOpenConversation = !isBrowserRuntime;
   const canFocusTerminal = !character.isHeadless;
+  const canOpenInEditorTab = !isBrowserRuntime && !character.isHeadless;
   const canOpenSummary = !isBrowserRuntime;
+  const canOpenTranscript = !isBrowserRuntime;
   const canRename = !isSub;
   const canChangeAppearance = !isSub;
   const canGoToSeat = !isSub && !!character.seatId;
   const canClose = !isSub;
 
-  // Docked to the right edge of the screen instead of at the cursor -- vertical
-  // position still follows the click, clamped so the panel never runs off the
-  // top or bottom edge.
-  const top = Math.min(
-    Math.max(menu.y, CONTEXT_MENU_EDGE_MARGIN_PX),
-    Math.max(CONTEXT_MENU_EDGE_MARGIN_PX, window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT_PX),
+  // Docked to the right edge of the screen, vertically centered -- always in
+  // the same fixed spot regardless of where the character was clicked.
+  const top = Math.max(
+    CONTEXT_MENU_EDGE_MARGIN_PX,
+    (window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT_PX) / 2,
   );
 
   return (
@@ -83,7 +88,7 @@ export function CharacterContextMenu({
       className="fixed pixel-panel p-4 min-w-160"
       style={{ right: CONTEXT_MENU_EDGE_MARGIN_PX, top, zIndex: CONTEXT_MENU_Z_INDEX }}
       data-testid="character-context-menu"
-      data-agent-id={character.id}
+      data-agent-id={menu.id}
     >
       {canOpenConversation && (
         <DropdownItem
@@ -95,6 +100,16 @@ export function CharacterContextMenu({
           Open conversation
         </DropdownItem>
       )}
+      {canOpenTranscript && (
+        <DropdownItem
+          onClick={() => {
+            onOpenTranscript(character.id);
+            onClose();
+          }}
+        >
+          Open conversation in tab
+        </DropdownItem>
+      )}
       {canFocusTerminal && (
         <DropdownItem
           onClick={() => {
@@ -103,6 +118,16 @@ export function CharacterContextMenu({
           }}
         >
           Focus terminal
+        </DropdownItem>
+      )}
+      {canOpenInEditorTab && (
+        <DropdownItem
+          onClick={() => {
+            onOpenInEditorTab(character.id);
+            onClose();
+          }}
+        >
+          Open terminal in tab
         </DropdownItem>
       )}
       {canOpenSummary && (
