@@ -551,6 +551,10 @@ export class AgentRuntime {
     if (persisted.length === 0) return;
 
     let maxId = 0;
+    // Whether this pass left any persisted entry unrestored for a reason that
+    // could be transient (its jsonlFile wasn't found -- see the comment on
+    // the final store.persist() call below for why this matters).
+    let anyEntrySkippedThisPass = false;
 
     for (const p of persisted) {
       if (!p.isExternal) continue;
@@ -560,8 +564,12 @@ export class AgentRuntime {
       // (also skips stale entries written by older builds that persisted them).
       if (p.leadAgentId !== undefined && !p.teamName) continue;
       try {
-        if (!fs.existsSync(p.jsonlFile)) continue;
+        if (!fs.existsSync(p.jsonlFile)) {
+          anyEntrySkippedThisPass = true;
+          continue;
+        }
       } catch {
+        anyEntrySkippedThisPass = true;
         continue;
       }
       if (this.store.has(p.id)) {
@@ -653,7 +661,17 @@ export class AgentRuntime {
       this.store.nextAgentId.current = maxId + 1;
     }
 
-    this.store.persist();
+    // Re-persist ONLY when nothing was skipped this pass -- see the matching
+    // comment in adapters/vscode/agentManager.ts's restoreAgents(). persist()
+    // does a full overwrite from the live in-memory store, so persisting right
+    // after a pass that skipped an entry (its jsonlFile momentarily failed the
+    // existsSync check) would permanently erase that entry, even though the
+    // skip may be transient. Genuine removal already persists correctly
+    // through removeAgent()/removeTeammate(); a later restore pass still has
+    // the full list to try again when we skip this write.
+    if (!anyEntrySkippedThisPass) {
+      this.store.persist();
+    }
   }
 
   // ── Cleanup ──

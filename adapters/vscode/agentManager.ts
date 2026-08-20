@@ -399,12 +399,10 @@ export function restoreAgents(
   let maxIdx = 0;
   let restoredProjectDir: string | null = null;
 
-  // IDs of agents we ACTUALLY restored in this call (newly added to the store).
-  // The cleanup pass below targets only these; pre-existing agents (e.g., a
-  // freshly launched one whose webview just remounted and re-fired
-  // webviewReady) must not be culled by this restore-time grace period, since
-  // their JSONL may still be on its way (heuristic /resume path waits ~11s).
-  const justRestoredTerminalIds: number[] = [];
+  // Whether this pass left any persisted entry unrestored for a reason that
+  // could be transient (its terminal or JSONL file wasn't found -- see the
+  // "deliberately NOT re-persisting" comment below for why this matters).
+  let anyEntrySkippedThisPass = false;
 
   for (const p of persisted) {
     // Skip agents already in the map — prevents duplicate file watchers on re-entry
@@ -416,7 +414,9 @@ export function restoreAgents(
 
     // Background-spawn children (a leadAgentId but no teamName) are derived
     // state re-materialized by the 1s scan — never restored directly (also
-    // skips stale entries written by older builds that persisted them).
+    // skips stale entries written by older builds that persisted them). Not
+    // counted as "skipped": persist() already excludes this derived state by
+    // design (see AgentStateStore.persist()), so there's nothing to lose.
     if (p.leadAgentId !== undefined && !p.teamName) continue;
 
     let terminal: vscode.Terminal | undefined;
@@ -425,14 +425,21 @@ export function restoreAgents(
     if (isExternal) {
       // External agents — restore if JSONL file still exists on disk
       try {
-        if (!fs.existsSync(p.jsonlFile)) continue;
+        if (!fs.existsSync(p.jsonlFile)) {
+          anyEntrySkippedThisPass = true;
+          continue;
+        }
       } catch {
+        anyEntrySkippedThisPass = true;
         continue;
       }
     } else {
       // Terminal agents — find matching terminal by name
       terminal = liveTerminals.find((t) => t.name === p.terminalName);
-      if (!terminal) continue;
+      if (!terminal) {
+        anyEntrySkippedThisPass = true;
+        continue;
+      }
     }
 
     const providerId =
@@ -519,7 +526,6 @@ export function restoreAgents(
       console.log(
         `[Pixel Agents] Terminal: Agent ${p.id} - restored → terminal "${p.terminalName}"`,
       );
-      justRestoredTerminalIds.push(p.id);
     }
 
     if (p.id > maxId) maxId = p.id;
@@ -577,34 +583,24 @@ export function restoreAgents(
     }
   }
 
-  // After a short delay, remove terminal agents that we JUST restored from
-  // workspaceState and which never received data. These are dead terminals
-  // restored by VS Code (e.g., after a window reload) where Claude is no
-  // longer running. Only target the IDs the loop above actually added — never
-  // pre-existing agents from launchNewTerminal in the same session whose
-  // expected JSONL may still be on its way (heuristic /resume waits ~11s).
-  if (justRestoredTerminalIds.length > 0) {
-    setTimeout(() => {
-      for (const id of justRestoredTerminalIds) {
-        const agent = store.get(id);
-        if (agent && !agent.isExternal && agent.linesProcessed === 0) {
-          console.log(
-            `[Pixel Agents] Terminal: Agent ${id} - removing restored agent, no data received`,
-          );
-          agent.terminalRef?.dispose();
-          removeAgent(
-            id,
-            store,
-            fileWatchers,
-            pollingTimers,
-            waitingTimers,
-            permissionTimers,
-            jsonlPollTimers,
-          );
-        }
-      }
-    }, 10_000); // 10 seconds grace period
-  }
+  // Restored terminal agents that receive no new data within the first few
+  // seconds are NOT removed here. A previous heuristic used to dispose any
+  // restored agent with `linesProcessed === 0` after a 10s grace period,
+  // reasoning that a dead terminal restored by VS Code (Claude no longer
+  // running in it) would never write new JSONL lines. But an agent that is
+  // simply idle -- waiting on the user for its next prompt, the single most
+  // common state right after a reload -- ALSO writes zero new lines in that
+  // window, and the terminal itself is still genuinely alive. That false
+  // positive silently and permanently erased live agents' identity from disk
+  // (store.persist() inside removeAgent()), which is exactly what a user
+  // should never see: a character must disappear only when the user closes
+  // it via Pixel Agents (or VS Code closes its terminal for real).
+  //
+  // Genuinely dead terminals (the process actually exited) are already
+  // caught reliably, without guessing from data flow, by the project
+  // scanner's `terminal.exitStatus !== undefined` orphan cleanup
+  // (server/src/fileWatcher.ts, started right below via ensureProjectScan)
+  // and by the `onDidCloseTerminal` listener in PixelAgentsViewProvider.
 
   // Advance counters past restored IDs
   if (maxId >= nextAgentIdRef.current) {
@@ -614,8 +610,24 @@ export function restoreAgents(
     nextTerminalIndexRef.current = maxIdx + 1;
   }
 
-  // Re-persist cleaned-up list (removes entries whose terminals are gone)
-  store.persist();
+  // Re-persist ONLY when nothing was skipped this pass. store.persist() does a
+  // full overwrite from the live in-memory store (see AgentStateStore.persist()),
+  // so persisting right after a pass that skipped an entry would permanently
+  // erase that entry's name/palette/hueShift from vscode-state.json -- even
+  // though the skip may be transient. On a full editor restart (quit and
+  // reopen, not just Reload Window), VS Code repopulates vscode.window.terminals
+  // asynchronously and is not guaranteed to have finished by the time this
+  // first webviewReady-triggered restore runs: a terminal genuinely still
+  // restoring (not yet gone) fails `liveTerminals.find` above just like a
+  // truly-dead one would. Skipping the persist in that case costs nothing --
+  // genuine removal (closing an agent via the UI, or the 10s-grace
+  // dead-terminal cleanup right above) already persists correctly through
+  // removeAgent() -- and it means a later restoreAgents() call (the next
+  // webviewReady, e.g. the panel regaining focus once VS Code has finished
+  // restoring terminals) still has the full list to try matching against.
+  if (!anyEntrySkippedThisPass) {
+    store.persist();
+  }
 
   // Start project scan for /clear detection
   if (restoredProjectDir) {

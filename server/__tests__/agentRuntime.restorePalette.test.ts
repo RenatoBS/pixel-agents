@@ -243,4 +243,68 @@ describe('AgentRuntime -- restore preserves palette/hueShift', () => {
     expect(agent?.palette).toBeLessThan(6);
     expect(agent?.hueShift).toBe(0);
   });
+
+  it('does not wipe a persisted agent whose jsonlFile transiently fails the existence check', () => {
+    // Regression test for a real data-loss bug: restoreExternalAgents() used
+    // to call store.persist() unconditionally at the end of every pass. Since
+    // persist() does a full overwrite from the live in-memory store, a pass
+    // that skipped ONE entry (its jsonlFile didn't exist YET, or momentarily
+    // failed the check) would permanently erase that entry's name/palette/
+    // hueShift from disk -- even though the file reappearing moments later
+    // (or the next restore attempt) should have recovered it. This mirrors
+    // the VS Code adapter's equivalent bug with terminal-based agents restored
+    // after a full editor restart (vscode.window.terminals repopulates
+    // asynchronously and isn't guaranteed ready for the first restore pass).
+    const missingJsonlPath = path.join(tmpDir, 'not-written-yet.jsonl');
+    const persisted: PersistedAgent[] = [
+      {
+        id: 20,
+        sessionId: 'sess-present',
+        terminalName: '',
+        isExternal: true,
+        jsonlFile: jsonlPath, // exists -- restorable this pass
+        projectDir: tmpDir,
+        label: 'present-agent',
+        palette: 2,
+        hueShift: 45,
+      },
+      {
+        id: 21,
+        sessionId: 'sess-missing',
+        terminalName: '',
+        isExternal: true,
+        jsonlFile: missingJsonlPath, // doesn't exist yet -- skipped this pass
+        projectDir: tmpDir,
+        label: 'missing-agent',
+        palette: 4,
+        hueShift: 180,
+      },
+    ];
+    const adapter = createMockAdapter(persisted);
+    const store = new AgentStateStore();
+    store.setAdapter(adapter);
+    runtime = new AgentRuntime(store, new Map([[claudeProvider.id, claudeProvider]]));
+
+    runtime.restoreExternalAgents();
+
+    // Agent 20 restored; agent 21 correctly skipped this pass.
+    expect(store.get(20)).toBeDefined();
+    expect(store.get(21)).toBeUndefined();
+
+    // The critical assertion: nothing was written to disk. If it had been,
+    // the adapter's backing list would now be missing agent 21 entirely.
+    expect(adapter.saved.length).toBe(0);
+    expect(adapter.loadAgents()).toEqual(persisted);
+
+    // Once the file actually appears, a later restore pass (e.g. the next
+    // webviewReady/tick) recovers agent 21 with its original identity intact.
+    fs.writeFileSync(missingJsonlPath, '');
+    runtime.restoreExternalAgents();
+
+    const recovered = store.get(21);
+    expect(recovered).toBeDefined();
+    expect(recovered?.label).toBe('missing-agent');
+    expect(recovered?.palette).toBe(4);
+    expect(recovered?.hueShift).toBe(180);
+  });
 });
