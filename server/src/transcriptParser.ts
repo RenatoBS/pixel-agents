@@ -34,11 +34,15 @@ export function setHookProviders(providers: ReadonlyMap<string, HookProvider>): 
 }
 
 /** Resolve a provider by id, falling back to the first-registered provider (Claude)
- *  for agents created before providerId was populated, or an unrecognized id. */
+ *  only for agents with NO providerId at all -- legacy state persisted before
+ *  multi-provider support existed, when Claude was the only possibility. A SET
+ *  providerId that doesn't match any registered provider must resolve to
+ *  `undefined` rather than silently becoming Claude: falling back there would
+ *  run Claude-specific tool/team detection (Task/Agent tool names, Agent Teams)
+ *  against another CLI's transcript lines. */
 function resolveProvider(providerId?: string): HookProvider | undefined {
   if (providerId) {
-    const p = hookProviders.get(providerId);
-    if (p) return p;
+    return hookProviders.get(providerId);
   }
   return hookProviders.values().next().value;
 }

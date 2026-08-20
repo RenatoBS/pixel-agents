@@ -14,6 +14,7 @@ import {
 } from '../src/fileWatcher.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import { claudeTeamProvider } from '../src/providers/hook/claude/claudeTeamProvider.js';
+import { codexProvider } from '../src/providers/hook/codex/codex.js';
 import { SubagentWatch } from '../src/subagentWatch.js';
 import {
   processTranscriptLine,
@@ -495,7 +496,13 @@ describe('background spawns (teams OFF) classified by sidecar name', () => {
 
   it('creates a teammate named from the sidecar name and badges the lead', () => {
     const jsonlPath = seedSidecar({ name: 'ghost-writer' });
-    lead.providerId = 'codex';
+    // Background-agent classification runs through the CLAUDE-only teamProvider
+    // singleton (see agentUsesTeamProvider in fileWatcher.ts); exercise it with
+    // the lead's providerId set to the one CLI that's actually registered here
+    // ('claude') rather than an id resolveProvider() can't resolve -- an
+    // unresolvable providerId now correctly opts the agent OUT of Claude's
+    // Task/Agent detection instead of silently falling back to it.
+    lead.providerId = 'claude';
     spawnAndLaunch();
 
     const teammate = [...agents.values()].find((a) => a.leadAgentId === 1);
@@ -504,7 +511,8 @@ describe('background spawns (teams OFF) classified by sidecar name', () => {
     expect(teammate!.agentName).toBe('ghost-writer');
     expect(teammate!.spawnToolUseId).toBe(SPAWN_TOOL_ID);
     expect(teammate!.jsonlFile).toBe(jsonlPath);
-    expect(teammate!.providerId).toBe('codex');
+    // providerId propagates from the lead onto the created teammate character.
+    expect(teammate!.providerId).toBe('claude');
     // Derived team: NO teamName (config polling must stay away), but the
     // spawner becomes a Lead.
     expect(teammate!.teamName).toBeUndefined();
@@ -517,6 +525,31 @@ describe('background spawns (teams OFF) classified by sidecar name', () => {
       messages.some((m) => m.type === 'subagentClear' && m.parentToolId === SPAWN_TOOL_ID),
     ).toBe(true);
     expect(watch.isWatching(jsonlPath)).toBe(false);
+  });
+
+  it('does NOT create a teammate for a lead whose provider has no team support, even with a Claude-shaped sidecar on disk', () => {
+    // Regression test: Codex (and any provider without `.team`) must never get
+    // Claude's Task/Agent-driven teammate detection applied to it. Previously,
+    // resolveProvider()/getFileWatcherHookProvider() silently fell back to the
+    // first-registered provider (Claude) for ANY unresolved providerId, so a
+    // lead tagged with a provider id that wasn't in scope at parse time would
+    // be parsed as if it were Claude -- spawning a Claude-flavored teammate
+    // character from a Codex session (and, downstream, an agent summary built
+    // from Claude-shaped transcript parsing instead of the real one).
+    setHookProviders(new Map([[claudeProvider.id, claudeProvider], [codexProvider.id, codexProvider]]));
+    setFileWatcherHookProviders(
+      new Map([
+        [claudeProvider.id, claudeProvider],
+        [codexProvider.id, codexProvider],
+      ]),
+    );
+    seedSidecar({ name: 'ghost-writer' });
+    lead.providerId = 'codex';
+    spawnAndLaunch();
+
+    expect([...agents.values()].some((a) => a.leadAgentId === 1)).toBe(false);
+    expect(lead.isTeamLead).toBeUndefined();
+    expect(lead.backgroundAgentToolIds.size).toBe(0);
   });
 
   it('does not create a second teammate when the sidecar path is spelled differently', () => {

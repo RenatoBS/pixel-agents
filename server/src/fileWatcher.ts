@@ -603,14 +603,29 @@ let teamProvider: TeamProvider | null = null;
  *  global discovery, etc.). Set once at startup via setHookProviders(). */
 let hookProviders: ReadonlyMap<string, HookProvider> = new Map();
 
-/** Resolve a provider by id, falling back to the first-registered provider for
- *  legacy scanner call sites that have no provider identity. */
+/** Resolve a provider by id, falling back to the first-registered provider only
+ *  for legacy scanner call sites with no provider identity at all. A SET
+ *  providerId that doesn't match any registered provider resolves to
+ *  `undefined` -- see the matching note on transcriptParser's resolveProvider(). */
 function getFileWatcherHookProvider(providerId?: string): HookProvider | undefined {
   if (providerId) {
-    const p = hookProviders.get(providerId);
-    if (p) return p;
+    return hookProviders.get(providerId);
   }
   return hookProviders.values().next().value;
+}
+
+/** Agent Teams (and background-agent classification) are Claude-only today,
+ *  but `teamProvider` (set via setTeamProvider) is a single process-wide
+ *  singleton -- it doesn't know which agent it's being asked about. Scan
+ *  functions must check the AGENT's own resolved provider against it
+ *  explicitly, or a non-Claude agent (e.g. Codex, whose provider sets no
+ *  subagentToolNames/`.team` of its own) would get Claude's teammate
+ *  discovery run against its transcript the moment its `providerId` is
+ *  missing/stale, minting a Claude-flavored teammate character for a Codex
+ *  session and feeding claude-shaped transcript parsing into its summary. */
+function agentUsesTeamProvider(agent: AgentState | undefined): boolean {
+  if (!agent || !teamProvider) return false;
+  return getFileWatcherHookProvider(agent.providerId)?.id === teamProvider.providerId;
 }
 
 /** Register the callback used to remove teammates detected as dismissed via team config polling. */
@@ -688,6 +703,7 @@ export function scanForTeammateFiles(
 ): void {
   if (!teamProvider) return;
   const parentAgent = agents.get(parentAgentId);
+  if (!agentUsesTeamProvider(parentAgent)) return;
   // teamName lets the provider also find new-style teammates: independent
   // top-level sessions tagged with the team, not files under the lead's dir.
   const teammates = teamProvider.discoverTeammates(projectDir, sessionId, parentAgent?.teamName);
@@ -888,6 +904,7 @@ export function scanForBackgroundAgentFiles(
   if (!teamProvider) return;
   const lead = agents.get(leadId);
   if (!lead || !lead.sessionId || !lead.projectDir) return;
+  if (!agentUsesTeamProvider(lead)) return;
   const liveSpawnIds = liveSpawnToolIds(lead);
   if (liveSpawnIds.size === 0) return;
 
