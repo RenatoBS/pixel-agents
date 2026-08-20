@@ -135,6 +135,39 @@ describe('AgentRuntime -- restore preserves palette/hueShift', () => {
     expect(store.get(8)?.providerId).toBe('codex');
   });
 
+  it('repairs a persisted Codex rollout filename back to the real session id on restore', () => {
+    const codexDir = path.join(tmpDir, '.codex', 'sessions', '2026', '08', '20');
+    fs.mkdirSync(codexDir, { recursive: true });
+    const codexTranscript = path.join(
+      codexDir,
+      'rollout-2026-08-20T19-48-26-01a01c36-28d8-7ad3-93a6-94478642ccbd.jsonl',
+    );
+    fs.writeFileSync(
+      codexTranscript,
+      JSON.stringify({ type: 'session_meta', payload: { cwd: '/workspace/codex-project' } }) + '\n',
+    );
+    const persisted: PersistedAgent[] = [
+      {
+        id: 10,
+        sessionId: 'rollout-2026-08-20T19-48-26-01a01c36-28d8-7ad3-93a6-94478642ccbd',
+        terminalName: '',
+        isExternal: true,
+        jsonlFile: codexTranscript,
+        projectDir: tmpDir,
+      },
+    ];
+    const store = new AgentStateStore();
+    const adapter = createMockAdapter(persisted);
+    store.setAdapter(adapter);
+    runtime = new AgentRuntime(store, new Map([[claudeProvider.id, claudeProvider]]));
+
+    runtime.restoreExternalAgents();
+
+    expect(store.get(10)?.providerId).toBe('codex');
+    expect(store.get(10)?.sessionId).toBe('01a01c36-28d8-7ad3-93a6-94478642ccbd');
+    expect(adapter.saved.at(-1)?.[0]?.sessionId).toBe('01a01c36-28d8-7ad3-93a6-94478642ccbd');
+  });
+
   it('persist() retains the provider and visual identity across a runtime restart', () => {
     // Phase 1: persist an agent with a non-default provider and visual identity, then capture the
     // record the adapter received.

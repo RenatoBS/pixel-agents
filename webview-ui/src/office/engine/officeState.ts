@@ -1036,6 +1036,12 @@ export class OfficeState {
     ch.label = label;
   }
 
+  setAgentProvider(id: number, providerId: string | undefined): void {
+    const ch = this.characters.get(id);
+    if (!ch) return;
+    ch.providerId = providerId;
+  }
+
   /** User-driven skin/hue change (Appearance picker). Sprite cache is keyed
    *  by "palette:hueShift", so no cache invalidation is needed here. */
   setCharacterAppearance(id: number, palette: number, hueShift: number): void {

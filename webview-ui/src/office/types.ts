@@ -227,7 +227,8 @@ export interface Character {
    *  focus. Rendered translucent. Teammates and sub-agents are never headless —
    *  clicking them reaches their lead's / parent's terminal. */
   isHeadless?: boolean;
-  /** Whether this agent, or its Lead, has an integrated terminal that can be opened. */
+  /** Whether this agent, or its Lead, has a local integrated terminal or can
+   * resume its exact session into one in this VS Code window. */
   terminalAvailable?: boolean;
   /** CLI that created this agent ('claude', 'cursor', 'codex', ...). Undefined for
    *  legacy/unspecified agents, treated as 'claude' (renderer.ts badges it accordingly). */

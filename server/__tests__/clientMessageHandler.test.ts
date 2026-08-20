@@ -82,6 +82,21 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
 
   // ── saveAreaMappings ─────────────────────────────────────────
 
+  describe('agent identity updates', () => {
+    it('persists and broadcasts setAgentProvider for a tracked agent', () => {
+      store.set(1, createTestAgent({ id: 1, providerId: 'claude' }));
+
+      handleClientMessage(
+        { type: 'setAgentProvider', id: 1, providerId: 'codex' },
+        (m) => sent.push(m),
+        ctx,
+      );
+
+      expect(store.get(1)?.providerId).toBe('codex');
+      expect(sent).toEqual([]);
+    });
+  });
+
   describe('saveAreaMappings', () => {
     it('persists a valid mapping payload to cfg.standalone.areaMappings', () => {
       handleClientMessage(

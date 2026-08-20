@@ -7,7 +7,7 @@ import type { LoadedAssets, LoadedCharacterSprites, LoadedPetSprites } from './a
 import { readConfig, writeConfig } from './configPersistence.js';
 import { HUE_SHIFT_MAX_DEG, PALETTE_COUNT } from './constants.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
-import { claudeProvider } from './providers/index.js';
+import { bundledProviders, claudeProvider } from './providers/index.js';
 
 type WsSend = (message: Record<string, unknown>) => void;
 
@@ -95,6 +95,17 @@ export function handleClientMessage(
       agent.label = raw || undefined;
       store.persist();
       store.broadcast({ type: 'agentLabel', id, label: agent.label ?? '' });
+      break;
+    }
+
+    case 'setAgentProvider': {
+      const id = msg.id as number;
+      const agent = store.get(id);
+      const providerId = typeof msg.providerId === 'string' ? msg.providerId : '';
+      if (!agent || !bundledProviders.has(providerId)) break;
+      agent.providerId = providerId;
+      store.persist();
+      store.broadcast({ type: 'agentProvider', id, providerId });
       break;
     }
 

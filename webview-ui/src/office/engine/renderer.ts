@@ -358,8 +358,8 @@ interface ZDrawable {
 // character, which already carries the same provider color (see
 // providerLabelColor in constants.ts).
 export const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
-  claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'A' }, // Anthropic, purple
-  cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'C' }, // Cursor, blue
+  claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'A' }, // Anthropic, orange
+  cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'C' }, // Cursor, purple
   codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'G' }, // GPT/Codex, green
 };
 

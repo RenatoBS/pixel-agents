@@ -50,6 +50,7 @@ import {
 import { PixelAgentsServer } from '../../server/src/server.js';
 import type { AgentState } from '../../server/src/types.js';
 import {
+  canOpenAgentTerminal,
   DEFAULT_PROVIDER_ID,
   getProjectDirPath,
   launchNewTerminal,
@@ -137,7 +138,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         parentAgentId: agent.leadAgentId,
         teamName: agent.teamName,
         hooksOnly: agent.hooksOnly || undefined,
-        terminalAvailable: !!this.resolveTerminalOwner(agent)?.terminalRef,
+        terminalAvailable: canOpenAgentTerminal(agent, this.store),
         palette: agent.palette,
         hueShift: agent.hueShift,
         providerId: agent.providerId,
@@ -240,9 +241,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    * Code must receive `codex resume <sessionId>` once before we focus or move it.
    */
   private prepareAgentTerminal(agent: AgentState): vscode.Terminal | undefined {
-    const owner = this.resolveTerminalOwner(agent);
-    const terminal = owner?.terminalRef;
-    if (!owner || !terminal || !owner.needsTerminalResume) return terminal;
+    const owner = this.resolveTerminalOwner(agent) ?? agent;
+    let terminal = owner.terminalRef;
+    if (!terminal) {
+      terminal = this.createResumedTerminal(owner);
+    }
+    if (!terminal || !owner.needsTerminalResume) return terminal;
 
     const provider = bundledProviders.get(owner.providerId ?? DEFAULT_PROVIDER_ID);
     const resume =
@@ -253,6 +257,36 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
     terminal.sendText([resume.command, ...resume.args].join(' '));
     owner.needsTerminalResume = false;
+    return terminal;
+  }
+
+  /**
+   * A session found through Watch All Sessions belongs to another VS Code
+   * window, so it has no Terminal object in this extension host. Recreate the
+   * matching CLI session locally rather than hiding Focus/Open-in-tab after a
+   * reload, an additional window, or an externally spawned agent.
+   */
+  private createResumedTerminal(agent: AgentState): vscode.Terminal | undefined {
+    if (agent.sessionId.startsWith('pending-')) return undefined;
+    const provider = bundledProviders.get(agent.providerId ?? DEFAULT_PROVIDER_ID) ?? claudeProvider;
+    const cwd =
+      agent.workingDirectory ??
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
+      agent.projectDir;
+    const resume = provider.buildResumeCommand?.(agent.sessionId, cwd);
+    if (!resume) return undefined;
+
+    const index = this.store.nextTerminalIndex.current++;
+    const terminal = vscode.window.createTerminal({
+      name: `${provider.terminalNamePrefix ?? 'Agent'} #${index}`,
+      cwd,
+      env: resume.env,
+    });
+    terminal.sendText([resume.command, ...resume.args].join(' '));
+    agent.terminalRef = terminal;
+    agent.isExternal = false;
+    agent.needsTerminalResume = false;
+    this.store.persist();
     return terminal;
   }
 
@@ -332,6 +366,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           true,
           providerId,
           message.label as string | undefined,
+          message.palette as number | undefined,
+          message.hueShift as number | undefined,
         );
         for (const [id, agent] of this.store) {
           if (!prevAgentIds.has(id)) {
@@ -397,6 +433,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           agent.label = raw || undefined;
           this.store.persist();
           this.store.broadcast({ type: 'agentLabel', id: message.id, label: agent.label ?? '' });
+        }
+      } else if (message.type === 'setAgentProvider') {
+        const agent = this.store.get(message.id);
+        const providerId = typeof message.providerId === 'string' ? message.providerId : undefined;
+        if (agent && providerId) {
+          agent.providerId = providerId;
+          this.store.persist();
+          this.store.broadcast({ type: 'agentProvider', id: message.id, providerId });
         }
       } else if (message.type === 'saveAgentSeats') {
         // Store seat assignments separately, but mirror visual choices into

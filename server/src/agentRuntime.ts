@@ -48,7 +48,10 @@ import {
   setHookProviders,
   setTeamSwitchCallback,
 } from './transcriptParser.js';
-import { readTranscriptWorkingDirectory } from './transcriptWorkingDirectory.js';
+import {
+  readTranscriptSessionId,
+  readTranscriptWorkingDirectory,
+} from './transcriptWorkingDirectory.js';
 import type { AgentState } from './types.js';
 
 /** Callbacks that adapters register for platform-specific behavior. */
@@ -516,9 +519,13 @@ export class AgentRuntime {
 
       const providerId = p.providerId ?? inferProviderIdFromTranscriptPath(p.jsonlFile);
       const workingDirectory = p.workingDirectory ?? readTranscriptWorkingDirectory(p.jsonlFile);
+      const restoredSessionId =
+        readTranscriptSessionId(p.jsonlFile, providerId) ??
+        p.sessionId ??
+        path.basename(p.jsonlFile, '.jsonl');
       const agent: AgentState = {
         id: p.id,
-        sessionId: p.sessionId || path.basename(p.jsonlFile, '.jsonl'),
+        sessionId: restoredSessionId,
         terminalRef: undefined,
         isExternal: true,
         workingDirectory,

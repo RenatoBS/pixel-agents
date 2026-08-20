@@ -22,12 +22,30 @@ import {
   inferProviderIdFromTranscriptPath,
 } from '../../server/src/providers/index.js';
 import { cancelPermissionTimer, cancelWaitingTimer } from '../../server/src/timerManager.js';
-import { readTranscriptWorkingDirectory } from '../../server/src/transcriptWorkingDirectory.js';
+import {
+  readTranscriptSessionId,
+  readTranscriptWorkingDirectory,
+} from '../../server/src/transcriptWorkingDirectory.js';
 import type { AgentState, PersistedAgent } from '../../server/src/types.js';
 
 /** Default provider id used when a caller doesn't specify one (e.g. auto-spawn,
  *  or callers written before multi-provider support). */
 export const DEFAULT_PROVIDER_ID = 'claude';
+
+/**
+ * Whether the current VS Code window can open this agent's terminal surface.
+ * A running terminal can be focused directly; sessions observed from another
+ * window can be resumed into a newly-created local terminal when their
+ * provider supports exact-session resume.
+ */
+export function canOpenAgentTerminal(agent: AgentState, agents: AgentStateStore): boolean {
+  const owner =
+    agent.terminalRef || agent.leadAgentId === undefined ? agent : agents.get(agent.leadAgentId) ?? agent;
+  if (owner.terminalRef) return true;
+  if (owner.sessionId.startsWith('pending-')) return false;
+  const provider = bundledProviders.get(owner.providerId ?? DEFAULT_PROVIDER_ID) ?? claudeProvider;
+  return !!provider.buildResumeCommand;
+}
 
 export function getProjectDirPath(cwd?: string, providerId: string = DEFAULT_PROVIDER_ID): string {
   // Fall back to home directory when no workspace folder is open (common on Linux/macOS
@@ -64,6 +82,8 @@ export async function launchNewTerminal(
   suppressShow?: boolean,
   providerId: string = DEFAULT_PROVIDER_ID,
   label?: string,
+  palette?: number,
+  hueShift?: number,
 ): Promise<void> {
   const provider = bundledProviders.get(providerId) ?? claudeProvider;
   const folders = vscode.workspace.workspaceFolders;
@@ -153,6 +173,8 @@ export async function launchNewTerminal(
     contextTokens: 0,
     maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
     providerId,
+    palette,
+    hueShift,
     // Cursor has no reliable JSONL-polling support yet; rely on hooks entirely.
     // Codex *does* get real JSONL tailing once its session file is resolved (see
     // the reconciliation logic in fileWatcher.adoptExternalSessionFromHook), so
@@ -428,9 +450,13 @@ export function restoreAgents(
     const folderName = workingDirectory
       ? (isMultiRoot ? owningFolder?.name : undefined) ?? path.basename(workingDirectory)
       : p.folderName;
+    const restoredSessionId =
+      readTranscriptSessionId(p.jsonlFile, providerId) ??
+      p.sessionId ??
+      path.basename(p.jsonlFile, '.jsonl');
     const agent: AgentState = {
       id: p.id,
-      sessionId: p.sessionId || path.basename(p.jsonlFile, '.jsonl'),
+      sessionId: restoredSessionId,
       terminalRef: terminal,
       isExternal,
       workingDirectory,
@@ -645,9 +671,7 @@ export function sendExistingAgents(
     if (agent.label) {
       labels[id] = agent.label;
     }
-    terminalAvailability[id] =
-      !!agent.terminalRef ||
-      (agent.leadAgentId !== undefined && !!agents.get(agent.leadAgentId)?.terminalRef);
+    terminalAvailability[id] = canOpenAgentTerminal(agent, agents);
   }
   console.log(
     `[Pixel Agents] sendExistingAgents: agents=${JSON.stringify(agentIds)}, meta=${JSON.stringify(agentMeta)}`,

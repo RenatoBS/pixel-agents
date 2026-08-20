@@ -59,6 +59,16 @@ describe('cursorProvider', () => {
     });
   });
 
+  describe('buildResumeCommand', () => {
+    it('opens the requested Cursor Agent session', () => {
+      expect(cursorProvider.buildResumeCommand?.('session-123', '/cwd')).toEqual({
+        command: 'cursor-agent',
+        args: ['--resume', 'session-123'],
+        env: { PWD: '/cwd' },
+      });
+    });
+  });
+
   describe('normalizeHookEvent', () => {
     it('returns null when hook_event_name is missing', () => {
       expect(cursorProvider.normalizeHookEvent({ session_id: 'x' })).toBeNull();

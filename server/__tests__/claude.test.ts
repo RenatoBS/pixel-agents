@@ -32,6 +32,16 @@ describe('claudeProvider', () => {
     });
   });
 
+  describe('buildResumeCommand', () => {
+    it('opens the requested Claude Code session', () => {
+      expect(claudeProvider.buildResumeCommand?.('session-123', '/cwd')).toEqual({
+        command: 'claude',
+        args: ['--resume', 'session-123'],
+        env: { PWD: '/cwd' },
+      });
+    });
+  });
+
   describe('normalizeHookEvent', () => {
     it('returns null when hook_event_name is missing', () => {
       expect(claudeProvider.normalizeHookEvent({ session_id: 'x' })).toBeNull();

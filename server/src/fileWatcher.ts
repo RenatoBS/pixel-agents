@@ -49,7 +49,10 @@ import { pathsMatch } from './pathKey.js';
 import type { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer, clearAgentActivity } from './timerManager.js';
 import { getHookProvider, processTranscriptLine } from './transcriptParser.js';
-import { readTranscriptWorkingDirectory } from './transcriptWorkingDirectory.js';
+import {
+  readTranscriptSessionId,
+  readTranscriptWorkingDirectory,
+} from './transcriptWorkingDirectory.js';
 import type { AgentState } from './types.js';
 
 /** Dismissal tracker instance. Set once at startup via setDismissalTracker().
@@ -524,7 +527,7 @@ function adoptTerminalForFile(
   providerId?: string,
 ): void {
   const id = nextAgentIdRef.current++;
-  const sessionId = path.basename(jsonlFile, '.jsonl');
+  const sessionId = readTranscriptSessionId(jsonlFile, providerId) ?? path.basename(jsonlFile, '.jsonl');
   // Skip to end of file -- adopted terminals show live activity only, not replay history
   let fileOffset = 0;
   try {
@@ -1306,9 +1309,11 @@ function adoptExternalSession(
   } catch {
     /* start from beginning if stat fails */
   }
+  const resolvedSessionId =
+    readTranscriptSessionId(jsonlFile, providerId) ?? path.basename(jsonlFile, '.jsonl');
   const agent: AgentState = {
     id,
-    sessionId: path.basename(jsonlFile, '.jsonl'),
+    sessionId: resolvedSessionId,
     terminalRef: undefined,
     isExternal: true,
     workingDirectory,
@@ -1758,7 +1763,8 @@ export function reassignAgentToFile(
 
   // Swap to new file (update sessionId for hook registration).
   // Keep hookDelivered — if hooks worked before /clear, they'll work after.
-  agent.sessionId = path.basename(newFilePath, '.jsonl');
+  agent.sessionId =
+    readTranscriptSessionId(newFilePath, agent.providerId) ?? path.basename(newFilePath, '.jsonl');
   agent.jsonlFile = newFilePath;
   agent.fileOffset = 0;
   agent.lineBuffer = '';

@@ -748,6 +748,9 @@ export function useExtensionMessages(
         const id = msg.id as number;
         const label = msg.label as string;
         os.setAgentLabel(id, label ? label : undefined);
+      } else if (msg.type === 'agentProvider') {
+        const id = msg.id as number;
+        os.setAgentProvider(id, msg.providerId as string | undefined);
       }
     };
     const unsubscribe = transport.onMessage(handler);

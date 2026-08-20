@@ -108,6 +108,14 @@ function buildLaunchCommand(
   return { command: 'claude', args, env: { PWD: cwd } };
 }
 
+/** Reopen an exact Claude Code conversation in a newly created terminal. */
+function buildResumeCommand(
+  sessionId: string,
+  cwd: string,
+): { command: string; args: string[]; env?: Record<string, string> } {
+  return { command: 'claude', args: ['--resume', sessionId], env: { PWD: cwd } };
+}
+
 /** Root that holds every Claude session across all workspaces. Used by the
  *  global session scanner ("Watch All Sessions"). */
 function getAllSessionRoots(): string[] {
@@ -325,6 +333,7 @@ export const claudeProvider: HookProvider = {
   getGlobalSessions,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
+  buildResumeCommand,
 
   team: claudeTeamProvider,
 };

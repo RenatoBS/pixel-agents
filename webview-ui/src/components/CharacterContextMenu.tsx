@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   CONTEXT_MENU_EDGE_MARGIN_PX,
@@ -24,8 +24,7 @@ interface CharacterContextMenuProps {
   onOpenSummary: (id: number) => void;
   onOpenTranscript: (id: number) => void;
   onOpenInEditorTab: (id: number) => void;
-  onRename: (id: number) => void;
-  onChangeAppearance: (id: number) => void;
+  onEdit: (id: number) => void;
   onGoToSeat: (id: number) => void;
   onCloseAgent: (id: number) => void;
 }
@@ -39,12 +38,12 @@ export function CharacterContextMenu({
   onOpenSummary,
   onOpenTranscript,
   onOpenInEditorTab,
-  onRename,
-  onChangeAppearance,
+  onEdit,
   onGoToSeat,
   onCloseAgent,
 }: CharacterContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     const onMouseDown = (e: MouseEvent) => {
@@ -62,6 +61,10 @@ export function CharacterContextMenu({
     };
   }, [onClose]);
 
+  useEffect(() => {
+    setShowMore(false);
+  }, [menu.id]);
+
   if (!character) return null;
 
   const isSub = character.isSubagent;
@@ -73,10 +76,10 @@ export function CharacterContextMenu({
   const canOpenInEditorTab = !isBrowserRuntime && hasTerminal;
   const canOpenSummary = !isBrowserRuntime;
   const canOpenTranscript = !isBrowserRuntime;
-  const canRename = !isSub;
-  const canChangeAppearance = !isSub;
+  const canEdit = !isSub;
   const canGoToSeat = !isSub && !!character.seatId;
   const canClose = !isSub;
+  const hasMoreActions = canOpenTranscript || canFocusTerminal || canGoToSeat || canClose;
 
   // Docked to the right edge of the screen, vertically centered -- always in
   // the same fixed spot regardless of where the character was clicked.
@@ -103,26 +106,6 @@ export function CharacterContextMenu({
           Open extension
         </DropdownItem>
       )}
-      {canOpenTranscript && (
-        <DropdownItem
-          onClick={() => {
-            onOpenTranscript(character.id);
-            onClose();
-          }}
-        >
-          History
-        </DropdownItem>
-      )}
-      {canFocusTerminal && (
-        <DropdownItem
-          onClick={() => {
-            onFocusTerminal(character.id);
-            onClose();
-          }}
-        >
-          Focus terminal
-        </DropdownItem>
-      )}
       {canOpenInEditorTab && (
         <DropdownItem
           onClick={() => {
@@ -130,7 +113,7 @@ export function CharacterContextMenu({
             onClose();
           }}
         >
-          Open terminal in tab
+          Terminal in Tab
         </DropdownItem>
       )}
       {canOpenSummary && (
@@ -143,46 +126,67 @@ export function CharacterContextMenu({
           Summary
         </DropdownItem>
       )}
-      {canRename && (
+      {canEdit && (
         <DropdownItem
           onClick={() => {
-            onRename(character.id);
+            onEdit(character.id);
             onClose();
           }}
         >
-          Rename
+          Edit agent
         </DropdownItem>
       )}
-      {canChangeAppearance && (
-        <DropdownItem
-          onClick={() => {
-            onChangeAppearance(character.id);
-            onClose();
-          }}
-        >
-          Change appearance
-        </DropdownItem>
-      )}
-      {canGoToSeat && (
-        <DropdownItem
-          onClick={() => {
-            onGoToSeat(character.id);
-            onClose();
-          }}
-        >
-          Go to seat
-        </DropdownItem>
-      )}
-      {canClose && (
-        <DropdownItem
-          onClick={() => {
-            onCloseAgent(character.id);
-            onClose();
-          }}
-          className="text-danger"
-        >
-          Close
-        </DropdownItem>
+      {hasMoreActions && (
+        <>
+          <DropdownItem onClick={() => setShowMore((current) => !current)}>
+            {showMore ? 'Less' : 'More'}
+          </DropdownItem>
+          {showMore && (
+            <>
+              {canOpenTranscript && (
+                <DropdownItem
+                  onClick={() => {
+                    onOpenTranscript(character.id);
+                    onClose();
+                  }}
+                >
+                  History
+                </DropdownItem>
+              )}
+              {canFocusTerminal && (
+                <DropdownItem
+                  onClick={() => {
+                    onFocusTerminal(character.id);
+                    onClose();
+                  }}
+                >
+                  Focus terminal
+                </DropdownItem>
+              )}
+              {canGoToSeat && (
+                <DropdownItem
+                  onClick={() => {
+                    onGoToSeat(character.id);
+                    onClose();
+                  }}
+                >
+                  Go to seat
+                </DropdownItem>
+              )}
+              {canClose && (
+                <DropdownItem
+                  onClick={() => {
+                    onCloseAgent(character.id);
+                    onClose();
+                  }}
+                  className="text-danger"
+                >
+                  Close
+                </DropdownItem>
+              )}
+            </>
+          )}
+        </>
       )}
     </div>
   );

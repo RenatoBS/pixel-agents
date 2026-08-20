@@ -4,7 +4,7 @@ import { LAUNCH_PROVIDERS, type LaunchProviderId } from '../constants.js';
 import type { WorkspaceFolder } from '../hooks/useExtensionMessages.js';
 import { isBrowserRuntime } from '../runtime.js';
 import { transport } from '../transport/index.js';
-import { LaunchAgentModal } from './LaunchAgentModal.js';
+import { type AgentSetupValues,LaunchAgentModal } from './LaunchAgentModal.js';
 import { Button } from './ui/Button.js';
 import { Dropdown, DropdownItem } from './ui/Dropdown.js';
 
@@ -23,6 +23,8 @@ type ProviderChoice = LaunchProviderId;
 interface LaunchOptions {
   providerId: ProviderChoice;
   label?: string;
+  palette?: number;
+  hueShift?: number;
 }
 
 export function BottomToolbar({
@@ -64,6 +66,8 @@ export function BottomToolbar({
       providerId: opts.providerId,
       folderPath,
       label: opts.label,
+      palette: opts.palette,
+      hueShift: opts.hueShift,
     });
   };
 
@@ -75,12 +79,14 @@ export function BottomToolbar({
     setIsNamePromptOpen(true);
   };
 
-  const finishLaunch = (label?: string, providerId?: LaunchProviderId): void => {
+  const finishLaunch = (values: AgentSetupValues): void => {
     setIsNamePromptOpen(false);
     const opts: LaunchOptions = {
       ...pendingLaunchRef.current,
-      label,
-      providerId: providerId ?? pendingLaunchRef.current.providerId,
+      label: values.label,
+      providerId: values.providerId ?? pendingLaunchRef.current.providerId,
+      palette: values.palette,
+      hueShift: values.hueShift,
     };
     pendingLaunchRef.current = opts;
     if (hasMultipleFolders) {
@@ -162,7 +168,7 @@ export function BottomToolbar({
       <LaunchAgentModal
         isOpen={isNamePromptOpen}
         onClose={() => setIsNamePromptOpen(false)}
-        onLaunch={finishLaunch}
+        onSubmit={finishLaunch}
         showProvider
         initialProvider={launchProvider}
       />

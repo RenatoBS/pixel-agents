@@ -85,6 +85,7 @@ components:
         - $ref: '#/components/schemas/AgentSelected'
         - $ref: '#/components/schemas/ExistingAgents'
         - $ref: '#/components/schemas/AgentLabel'
+        - $ref: '#/components/schemas/AgentProvider'
         # Agent status / tool activity
         - $ref: '#/components/schemas/AgentStatus'
         - $ref: '#/components/schemas/AgentToolStart'
@@ -126,6 +127,7 @@ components:
         - $ref: '#/components/schemas/FocusAgent'
         - $ref: '#/components/schemas/CloseAgent'
         - $ref: '#/components/schemas/SetAgentLabel'
+        - $ref: '#/components/schemas/SetAgentProvider'
         - $ref: '#/components/schemas/SaveAgentSeats'
         - $ref: '#/components/schemas/SaveLayout'
         - $ref: '#/components/schemas/SetSoundEnabled'
@@ -188,7 +190,7 @@ components:
           type: boolean
         terminalAvailable:
           type: boolean
-          description: Whether this agent, or its Lead, currently has an integrated terminal that can be focused.
+          description: Whether this agent, or its Lead, can be focused in an integrated terminal now or resumed into one in this VS Code window.
         palette:
           type: integer
           description: Server-assigned character palette index.
@@ -226,6 +228,20 @@ components:
         label:
           type: string
           description: Display name shown above the character. Empty string clears it.
+
+    AgentProvider:
+      description: Provider identity for an agent was changed.
+      type: object
+      additionalProperties: false
+      required: [type, id, providerId]
+      properties:
+        type:
+          const: agentProvider
+        id:
+          type: integer
+        providerId:
+          type: string
+          description: CLI that should be associated with this agent ('claude', 'cursor', 'codex', ...).
 
     AgentSelected:
       description: An agent's terminal was focused (VS Code only). UI should highlight it.
@@ -274,7 +290,7 @@ components:
             type: boolean
         terminalAvailability:
           type: object
-          description: Map of agent ID (string) to integrated-terminal availability.
+          description: Map of agent ID (string) to whether its integrated terminal can be focused or resumed in this VS Code window.
           additionalProperties:
             type: boolean
         labels:
@@ -808,6 +824,12 @@ components:
         label:
           type: string
           description: Optional display name shown above the character.
+        palette:
+          type: integer
+          description: Optional preferred character palette index for the new agent.
+        hueShift:
+          type: integer
+          description: Optional preferred hue shift in degrees (0-360) for the new agent.
 
     FocusAgentTarget:
       description: Which surface to reveal for an agent.
@@ -856,6 +878,20 @@ components:
         label:
           type: string
           description: Display name. Omit or send empty to clear.
+
+    SetAgentProvider:
+      description: Change which CLI/provider this agent is associated with.
+      type: object
+      additionalProperties: false
+      required: [type, id, providerId]
+      properties:
+        type:
+          const: setAgentProvider
+        id:
+          type: integer
+        providerId:
+          type: string
+          description: CLI id ('claude', 'cursor', 'codex', ...).
 
     SaveAgentSeats:
       description: Persist seat assignments for current agents.

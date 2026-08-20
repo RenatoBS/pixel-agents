@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { toMajorMinor } from './changelogData.js';
-import { AppearanceModal } from './components/AppearanceModal.js';
 import { BottomToolbar } from './components/BottomToolbar.js';
 import { ChangelogModal } from './components/ChangelogModal.js';
 import {
@@ -11,7 +10,7 @@ import {
 import { ConnectionIndicator } from './components/ConnectionIndicator.js';
 import { DebugView } from './components/DebugView.js';
 import { EditActionBar } from './components/EditActionBar.js';
-import { LaunchAgentModal } from './components/LaunchAgentModal.js';
+import { type AgentSetupValues,LaunchAgentModal } from './components/LaunchAgentModal.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { Tooltip } from './components/Tooltip.js';
@@ -246,7 +245,7 @@ function App() {
   }, []);
 
   const [characterMenu, setCharacterMenu] = useState<CharacterContextMenuState | null>(null);
-  const [renameAgentId, setRenameAgentId] = useState<number | null>(null);
+  const [editingAgentId, setEditingAgentId] = useState<number | null>(null);
 
   useEffect(() => {
     if (editor.isEditMode) setCharacterMenu(null);
@@ -260,37 +259,23 @@ function App() {
     setCharacterMenu(null);
   }, []);
 
-  const handleRenameAgent = useCallback((id: number) => {
-    setRenameAgentId(id);
+  const handleEditAgent = useCallback((id: number) => {
+    setEditingAgentId(id);
   }, []);
 
-  const [appearanceAgentId, setAppearanceAgentId] = useState<number | null>(null);
-
-  const handleChangeAppearance = useCallback((id: number) => {
-    setAppearanceAgentId(id);
-  }, []);
-
-  const handleAppearancePreview = useCallback(
-    (id: number, palette: number, hueShift: number) => {
-      getOfficeState().setCharacterAppearance(id, palette, hueShift);
+  const handleAgentSetupSubmit = useCallback(
+    (values: AgentSetupValues) => {
+      if (editingAgentId === null) return;
+      const os = getOfficeState();
+      os.setAgentLabel(editingAgentId, values.label);
+      os.setAgentProvider(editingAgentId, values.providerId);
+      os.setCharacterAppearance(editingAgentId, values.palette, values.hueShift);
+      transport.send({ type: 'setAgentLabel', id: editingAgentId, label: values.label ?? '' });
+      transport.send({ type: 'setAgentProvider', id: editingAgentId, providerId: values.providerId });
+      transport.send({ type: 'saveAgentSeats', seats: os.getAgentSeatsPayload() });
+      setEditingAgentId(null);
     },
-    [],
-  );
-
-  const handleAppearanceCommit = useCallback((id: number, palette: number, hueShift: number) => {
-    const os = getOfficeState();
-    os.setCharacterAppearance(id, palette, hueShift);
-    transport.send({ type: 'saveAgentSeats', seats: os.getAgentSeatsPayload() });
-  }, []);
-
-  const handleRenameSubmit = useCallback(
-    (label?: string) => {
-      if (renameAgentId === null) return;
-      getOfficeState().setAgentLabel(renameAgentId, label);
-      transport.send({ type: 'setAgentLabel', id: renameAgentId, label: label ?? '' });
-      setRenameAgentId(null);
-    },
-    [renameAgentId],
+    [editingAgentId],
   );
 
   const handleGoToSeat = useCallback((id: number) => {
@@ -674,41 +659,37 @@ function App() {
           onOpenSummary={handleOpenSummary}
           onOpenTranscript={handleOpenTranscript}
           onOpenInEditorTab={handleOpenInEditorTab}
-          onRename={handleRenameAgent}
-          onChangeAppearance={handleChangeAppearance}
+          onEdit={handleEditAgent}
           onGoToSeat={handleGoToSeat}
           onCloseAgent={handleCloseAgent}
         />
       )}
 
       <LaunchAgentModal
-        isOpen={renameAgentId !== null}
-        onClose={() => setRenameAgentId(null)}
-        onLaunch={handleRenameSubmit}
-        title="Rename agent"
+        isOpen={editingAgentId !== null}
+        onClose={() => setEditingAgentId(null)}
+        onSubmit={handleAgentSetupSubmit}
+        title="Edit agent"
         submitLabel="Save"
         hint="Shown above the character. Leave blank to clear."
+        showProvider
         initialValue={
-          renameAgentId !== null ? (officeState.characters.get(renameAgentId)?.label ?? '') : ''
+          editingAgentId !== null ? (officeState.characters.get(editingAgentId)?.label ?? '') : ''
         }
-      />
-
-      <AppearanceModal
-        isOpen={appearanceAgentId !== null}
-        agentId={appearanceAgentId}
+        initialProvider={
+          editingAgentId !== null
+            ? ((officeState.characters.get(editingAgentId)?.providerId ?? 'claude') as
+                AgentSetupValues['providerId'])
+            : 'claude'
+        }
         initialPalette={
-          appearanceAgentId !== null
-            ? (officeState.characters.get(appearanceAgentId)?.palette ?? 0)
-            : 0
+          editingAgentId !== null ? (officeState.characters.get(editingAgentId)?.palette ?? 0) : 0
         }
         initialHueShift={
-          appearanceAgentId !== null
-            ? (officeState.characters.get(appearanceAgentId)?.hueShift ?? 0)
+          editingAgentId !== null
+            ? (officeState.characters.get(editingAgentId)?.hueShift ?? 0)
             : 0
         }
-        onClose={() => setAppearanceAgentId(null)}
-        onPreview={handleAppearancePreview}
-        onCommit={handleAppearanceCommit}
       />
 
       {showMigrationNotice && (

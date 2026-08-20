@@ -14,6 +14,7 @@ export type ServerMessage =
   | AgentSelected
   | ExistingAgents
   | AgentLabel
+  | AgentProvider
   | AgentStatus
   | AgentToolStart
   | AgentToolDone
@@ -45,6 +46,7 @@ export type ClientMessage =
   | FocusAgent
   | CloseAgent
   | SetAgentLabel
+  | SetAgentProvider
   | SaveAgentSeats
   | SaveLayout
   | SetSoundEnabled
@@ -115,6 +117,12 @@ export interface AgentLabel {
   type: 'agentLabel';
   id: number;
   label: string;
+}
+
+export interface AgentProvider {
+  type: 'agentProvider';
+  id: number;
+  providerId: string;
 }
 
 export interface AgentStatus {
@@ -328,6 +336,8 @@ export interface LaunchAgent {
   bypassPermissions?: boolean;
   providerId?: string;
   label?: string;
+  palette?: number;
+  hueShift?: number;
 }
 
 export interface FocusAgent {
@@ -347,6 +357,12 @@ export interface SetAgentLabel {
   type: 'setAgentLabel';
   id: number;
   label?: string;
+}
+
+export interface SetAgentProvider {
+  type: 'setAgentProvider';
+  id: number;
+  providerId: string;
 }
 
 export interface SaveAgentSeats {

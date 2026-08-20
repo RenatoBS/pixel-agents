@@ -150,6 +150,14 @@ function buildLaunchCommand(
   return { command: 'cursor-agent', args, env: { PWD: cwd } };
 }
 
+/** Reopen a Cursor Agent chat by the session id recorded in its transcript. */
+function buildResumeCommand(
+  sessionId: string,
+  cwd: string,
+): { command: string; args: string[]; env?: Record<string, string> } {
+  return { command: 'cursor-agent', args: ['--resume', sessionId], env: { PWD: cwd } };
+}
+
 // ── normalizeHookEvent ──
 //
 // Cursor hook payload schema (from https://cursor.com/docs and stdin samples):
@@ -312,5 +320,6 @@ export const cursorProvider: HookProvider = {
   getGlobalSessions,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
+  buildResumeCommand,
   resolveTranscriptPath,
 };

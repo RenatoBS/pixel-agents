@@ -78,8 +78,8 @@ export const WALL_COLOR = '#3A3A5C';
 // Provider badge colors -- see PROVIDER_BADGE_STYLES (renderer.ts) for the
 // letter each one pairs with in the Usage modal's per-provider badges. These
 // double as the agent name label color (providerLabelColor below).
-export const PROVIDER_BADGE_CLAUDE_BG = '#7c3aed';
-export const PROVIDER_BADGE_CURSOR_BG = '#2563eb';
+export const PROVIDER_BADGE_CLAUDE_BG = '#f97316';
+export const PROVIDER_BADGE_CURSOR_BG = '#7c3aed';
 export const PROVIDER_BADGE_CODEX_BG = '#10a37f';
 export const PROVIDER_BADGE_DEFAULT_BG = '#1f2937';
 
