@@ -265,8 +265,7 @@ export const AGENT_LABEL_PANEL_VERTICAL_LIFT_PX = 14;
 /** Context menu above a right-clicked character. Above overlays (41–42), below modals (50). */
 export const CONTEXT_MENU_Z_INDEX = 45;
 export const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 180;
-export const CONTEXT_MENU_ESTIMATED_HEIGHT_PX = 200;
-/** Docked to the right edge of the screen -- distance kept from that edge and from top/bottom. */
+/** Docked to the top-right corner of the screen -- distance kept from that corner. */
 export const CONTEXT_MENU_EDGE_MARGIN_PX = 10;
 
 // ── Context Fuel Gauge ──────────────────────────────────────

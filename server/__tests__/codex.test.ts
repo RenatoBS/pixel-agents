@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { codexProvider } from '../src/providers/hook/codex/codex.js';
 
@@ -221,6 +224,60 @@ describe('codexProvider', () => {
       expect(
         codexProvider.resolveTranscriptPath?.('nonexistent-session-id', '/cwd'),
       ).toBeUndefined();
+    });
+  });
+
+  describe('isAdoptableGlobalSession', () => {
+    const tmpFiles: string[] = [];
+
+    afterEach(() => {
+      for (const f of tmpFiles.splice(0)) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          /* already gone */
+        }
+      }
+    });
+
+    function writeTmpFile(content: string): string {
+      const file = path.join(os.tmpdir(), `codex-test-${Date.now()}-${Math.random()}.jsonl`);
+      fs.writeFileSync(file, content, 'utf-8');
+      tmpFiles.push(file);
+      return file;
+    }
+
+    it('is false for a Codex Desktop bulk-imported transcript', () => {
+      const file = writeTmpFile(
+        [
+          '{"type":"session_meta","payload":{"originator":"Codex Desktop"}}',
+          '{"type":"event_msg","payload":{"type":"agent_message","message":"<EXTERNAL SESSION IMPORTED>"}}',
+          '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-4"}}',
+        ].join('\n'),
+      );
+      expect(codexProvider.isAdoptableGlobalSession?.(file)).toBe(false);
+    });
+
+    it('is true for a real, live session transcript', () => {
+      const file = writeTmpFile(
+        [
+          '{"type":"session_meta","payload":{"originator":"codex_cli"}}',
+          '{"type":"event_msg","payload":{"type":"task_complete","turn_id":"01a01cdc-f3ab-7513-9bce-3f119e29bb08"}}',
+        ].join('\n'),
+      );
+      expect(codexProvider.isAdoptableGlobalSession?.(file)).toBe(true);
+    });
+
+    it('is true when the file does not exist', () => {
+      expect(codexProvider.isAdoptableGlobalSession?.('/nonexistent/path.jsonl')).toBe(true);
+    });
+
+    it('finds the marker even when it only appears past a large head (tail-only read)', () => {
+      const padding = 'x'.repeat(20_000);
+      const file = writeTmpFile(
+        `{"padding":"${padding}"}\n{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-0"}}`,
+      );
+      expect(codexProvider.isAdoptableGlobalSession?.(file)).toBe(false);
     });
   });
 });

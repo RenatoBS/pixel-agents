@@ -437,6 +437,13 @@ export function restoreAgents(
 
     const providerId =
       p.providerId ?? inferProviderIdFromTranscriptPath(p.jsonlFile) ?? DEFAULT_PROVIDER_ID;
+    // Drop already-persisted phantoms from a provider's bulk-import quirk (e.g.
+    // Codex Desktop's history sync) -- they were never live sessions and would
+    // otherwise resurrect on every restart even after the scanner stops
+    // re-adopting new ones.
+    if (isExternal && bundledProviders.get(providerId)?.isAdoptableGlobalSession?.(p.jsonlFile) === false) {
+      continue;
+    }
     const workingDirectory = p.workingDirectory ?? readTranscriptWorkingDirectory(p.jsonlFile);
     const owningFolder = workingDirectory
       ? workspaceFolders

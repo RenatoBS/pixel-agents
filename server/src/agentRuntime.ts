@@ -38,7 +38,7 @@ import type { HookEvent } from './hookEventHandler.js';
 import { HookEventHandler } from './hookEventHandler.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
 import { PathSet, pathsMatch } from './pathKey.js';
-import { inferProviderIdFromTranscriptPath } from './providers/index.js';
+import { bundledProviders, inferProviderIdFromTranscriptPath } from './providers/index.js';
 import { SessionRouter } from './sessionRouter.js';
 import { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer } from './timerManager.js';
@@ -518,6 +518,12 @@ export class AgentRuntime {
       }
 
       const providerId = p.providerId ?? inferProviderIdFromTranscriptPath(p.jsonlFile);
+      // Drop already-persisted phantoms from a provider's bulk-import quirk (e.g.
+      // Codex Desktop's history sync) -- they were never live sessions and would
+      // otherwise resurrect on every restart even after the scanner stops
+      // re-adopting new ones.
+      const provider = providerId ? bundledProviders.get(providerId) : undefined;
+      if (provider?.isAdoptableGlobalSession?.(p.jsonlFile) === false) continue;
       const workingDirectory = p.workingDirectory ?? readTranscriptWorkingDirectory(p.jsonlFile);
       const restoredSessionId =
         readTranscriptSessionId(p.jsonlFile, providerId) ??

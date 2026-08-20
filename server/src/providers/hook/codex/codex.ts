@@ -125,6 +125,38 @@ function getAllSessionRoots(): string[] {
   return [sessionsRoot()];
 }
 
+/** Codex Desktop bulk-imports past conversations from other machines/devices into
+ *  freshly-dated rollout files under today's date directory, one file per imported
+ *  conversation, tagged `originator: "Codex Desktop"` in session_meta and, on every
+ *  turn, a `task_complete` event whose `turn_id` is `external-import-turn-<n>`
+ *  instead of a real turn id (verified against real ~/.codex/sessions files: a
+ *  single sync produced a dozen such files across unrelated project directories
+ *  within the same second). These are historical snapshots with no live process
+ *  behind them -- they pass the generic size/recency activity filter and would
+ *  otherwise spawn agent characters for sessions nobody is running. Read only the
+ *  tail of the file (the marker sits in the last few records) to keep the check
+ *  cheap during the 3s global scan. */
+const IMPORTED_SESSION_MARKER = '"turn_id":"external-import-turn-';
+const IMPORTED_SESSION_TAIL_BYTES = 8192;
+
+function isAdoptableGlobalSession(transcriptPath: string): boolean {
+  try {
+    const fd = fs.openSync(transcriptPath, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const length = Math.min(size, IMPORTED_SESSION_TAIL_BYTES);
+      const buffer = Buffer.alloc(length);
+      fs.readSync(fd, buffer, 0, length, size - length);
+      return !buffer.toString('utf-8').includes(IMPORTED_SESSION_MARKER);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    // Unreadable file -- let the normal adoption path handle/skip it.
+    return true;
+  }
+}
+
 function getGlobalSessions(): Array<{ transcriptPath: string; projectDir: string }> {
   const sessions: Array<{ transcriptPath: string; projectDir: string }> = [];
   // Active sessions must have been written today (or just before midnight), so
@@ -319,6 +351,7 @@ export const codexProvider: HookProvider = {
   sessionDirsAreWorkspaceScoped: false,
   getAllSessionRoots,
   getGlobalSessions,
+  isAdoptableGlobalSession,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
   buildResumeCommand,

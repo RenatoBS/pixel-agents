@@ -834,7 +834,7 @@ components:
     FocusAgentTarget:
       description: Which surface to reveal for an agent.
       type: string
-      enum: [terminal, conversation, editorTab]
+      enum: [terminal, conversation, editorTab, editorTabRight]
 
     FocusAgent:
       description: |
@@ -842,7 +842,8 @@ components:
         a character in the office never changes the active VS Code surface.
         `editorTab` moves the agent's integrated terminal (the live Claude/
         Cursor/Codex CLI, not a read-only rendering) into an editor-area tab --
-        VS Code only.
+        VS Code only. `editorTabRight` does the same but into a new editor
+        group on the right, instead of the main editor area -- VS Code only.
       type: object
       additionalProperties: false
       required: [type, id]

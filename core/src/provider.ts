@@ -134,6 +134,14 @@ export interface HookProvider {
    *  nested or date-partitioned layout use this instead of exposing storage
    *  assumptions to the shared runtime. */
   getGlobalSessions?(): Array<{ transcriptPath: string; projectDir: string }>;
+  /** Whether a transcript found by Watch All Sessions represents a real, live
+   *  session worth adopting as an agent character. Some CLIs write transcript
+   *  files that aren't live sessions at all -- e.g. Codex Desktop bulk-imports
+   *  past conversations from other machines/devices into freshly-dated rollout
+   *  files with no process behind them, which would otherwise pass the generic
+   *  size/recency activity filter and spawn agents nobody is running. Undefined
+   *  = always adoptable (the default for every provider that doesn't need this). */
+  isAdoptableGlobalSession?(transcriptPath: string): boolean;
   /** Glob pattern for session files (e.g., '*.jsonl'). */
   readonly sessionFilePattern?: string;
   /** Parse one line of a transcript file into an AgentEvent. */

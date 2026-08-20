@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  CONTEXT_MENU_EDGE_MARGIN_PX,
-  CONTEXT_MENU_ESTIMATED_HEIGHT_PX,
-  CONTEXT_MENU_Z_INDEX,
-} from '../constants.js';
+import { CONTEXT_MENU_EDGE_MARGIN_PX, CONTEXT_MENU_Z_INDEX } from '../constants.js';
 import type { Character } from '../office/types.js';
 import { isBrowserRuntime } from '../runtime.js';
 import { DropdownItem } from './ui/Dropdown.js';
@@ -24,6 +20,7 @@ interface CharacterContextMenuProps {
   onOpenSummary: (id: number) => void;
   onOpenTranscript: (id: number) => void;
   onOpenInEditorTab: (id: number) => void;
+  onOpenInEditorTabRight: (id: number) => void;
   onEdit: (id: number) => void;
   onGoToSeat: (id: number) => void;
   onCloseAgent: (id: number) => void;
@@ -38,6 +35,7 @@ export function CharacterContextMenu({
   onOpenSummary,
   onOpenTranscript,
   onOpenInEditorTab,
+  onOpenInEditorTabRight,
   onEdit,
   onGoToSeat,
   onCloseAgent,
@@ -74,25 +72,26 @@ export function CharacterContextMenu({
   const hasTerminal = character.terminalAvailable ?? !character.isHeadless;
   const canFocusTerminal = hasTerminal;
   const canOpenInEditorTab = !isBrowserRuntime && hasTerminal;
+  const canOpenInEditorTabRight = !isBrowserRuntime && hasTerminal;
   const canOpenSummary = !isBrowserRuntime;
   const canOpenTranscript = !isBrowserRuntime;
   const canEdit = !isSub;
   const canGoToSeat = !isSub && !!character.seatId;
   const canClose = !isSub;
-  const hasMoreActions = canOpenTranscript || canFocusTerminal || canGoToSeat || canClose;
+  const hasMoreActions =
+    canOpenTranscript || canFocusTerminal || canOpenInEditorTabRight || canGoToSeat || canClose;
 
-  // Docked to the right edge of the screen, vertically centered -- always in
-  // the same fixed spot regardless of where the character was clicked.
-  const top = Math.max(
-    CONTEXT_MENU_EDGE_MARGIN_PX,
-    (window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT_PX) / 2,
-  );
-
+  // Docked to the top-right corner of the screen -- always in the same fixed
+  // spot regardless of where the character was clicked.
   return (
     <div
       ref={menuRef}
       className="fixed pixel-panel p-4 min-w-160"
-      style={{ right: CONTEXT_MENU_EDGE_MARGIN_PX, top, zIndex: CONTEXT_MENU_Z_INDEX }}
+      style={{
+        right: CONTEXT_MENU_EDGE_MARGIN_PX,
+        top: CONTEXT_MENU_EDGE_MARGIN_PX,
+        zIndex: CONTEXT_MENU_Z_INDEX,
+      }}
       data-testid="character-context-menu"
       data-agent-id={menu.id}
     >
@@ -161,6 +160,16 @@ export function CharacterContextMenu({
                   }}
                 >
                   Focus terminal
+                </DropdownItem>
+              )}
+              {canOpenInEditorTabRight && (
+                <DropdownItem
+                  onClick={() => {
+                    onOpenInEditorTabRight(character.id);
+                    onClose();
+                  }}
+                >
+                  Terminal in Right
                 </DropdownItem>
               )}
               {canGoToSeat && (

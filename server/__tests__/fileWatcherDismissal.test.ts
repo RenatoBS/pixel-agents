@@ -618,6 +618,83 @@ describe('fileWatcher dismissal state', () => {
         if (projectScanTimerRef.current) clearInterval(projectScanTimerRef.current);
       }
     });
+
+    it('does not adopt a duplicate agent while a just-launched placeholder still awaits its SessionStart hook', () => {
+      // Reproduces a real report: launching Codex spawns a `pending-codex-*`
+      // placeholder immediately (agentManager.launchNewTerminal -- Codex generates
+      // its own session id, unknown until the SessionStart hook resolves it). Codex's
+      // sessions live outside any tracked workspace dir, so this global scanner (not
+      // scanExternalDir) is the only one that ever sees the real transcript. If the
+      // first turn's response pushes the file past the activity filter before the
+      // confirming hook event reconciles the placeholder, a scan tick landing in
+      // that window must not adopt a second, unnamed agent for the same session.
+      const codexDir = path.join(tmpDir, 'codex', '2026', '08', '19');
+      fs.mkdirSync(codexDir, { recursive: true });
+      const codexTranscript = path.join(codexDir, 'rollout-codex.jsonl');
+      fs.writeFileSync(
+        codexTranscript,
+        [
+          JSON.stringify({ type: 'session_meta', payload: { cwd: '/workspace/codex-project' } }),
+          JSON.stringify({ type: 'assistant', message: { content: 'x'.repeat(4_000) } }),
+        ].join('\n') + '\n',
+      );
+
+      setHookProviders(
+        new Map([
+          [
+            'codex',
+            {
+              id: 'codex',
+              sessionDirsAreWorkspaceScoped: false,
+              getGlobalSessions: () => [{ transcriptPath: codexTranscript, projectDir: codexDir }],
+            } as unknown as HookProvider,
+          ],
+        ]),
+      );
+
+      agents.set(1, {
+        id: 1,
+        sessionId: 'pending-codex-11111111-1111-1111-1111-111111111111',
+        isExternal: false,
+        hookDelivered: false,
+        providerId: 'codex',
+        jsonlFile: '',
+        projectDir: codexDir,
+      } as AgentState);
+      nextAgentIdRef.current = 2;
+
+      scanGlobalProjectDirs(
+        knownJsonlFiles,
+        nextAgentIdRef,
+        agents,
+        fileWatchers,
+        pollingTimers,
+        waitingTimers,
+        permissionTimers,
+        () => {},
+      );
+
+      expect(agents.size).toBe(1);
+      expect(knownJsonlFiles.has(codexTranscript)).toBe(false);
+
+      // Once the placeholder is reconciled (hookDelivered flips true, real
+      // sessionId/jsonlFile attached -- as adoptExternalSessionFromHook does),
+      // the file is no longer a duplication risk and a later tick may proceed
+      // normally for any subsequent, unrelated session.
+      agents.get(1)!.hookDelivered = true;
+      agents.get(1)!.jsonlFile = codexTranscript;
+      scanGlobalProjectDirs(
+        knownJsonlFiles,
+        nextAgentIdRef,
+        agents,
+        fileWatchers,
+        pollingTimers,
+        waitingTimers,
+        permissionTimers,
+        () => {},
+      );
+      expect(agents.size).toBe(1);
+    });
   });
 
   // ── Constants sanity check ────────────────────────────────────────

@@ -53,7 +53,10 @@ function getOfficeState(): OfficeState {
   return officeStateRef.current;
 }
 
-function sendFocusAgent(agentId: number, target: 'terminal' | 'conversation' | 'editorTab'): void {
+function sendFocusAgent(
+  agentId: number,
+  target: 'terminal' | 'conversation' | 'editorTab' | 'editorTabRight',
+): void {
   const os = getOfficeState();
   const meta = os.subagentMeta.get(agentId);
   const focusId = meta ? meta.parentAgentId : agentId;
@@ -292,6 +295,10 @@ function App() {
 
   const handleOpenInEditorTab = useCallback((agentId: number) => {
     sendFocusAgent(agentId, 'editorTab');
+  }, []);
+
+  const handleOpenInEditorTabRight = useCallback((agentId: number) => {
+    sendFocusAgent(agentId, 'editorTabRight');
   }, []);
 
   const handleOpenSummary = useCallback((agentId: number) => {
@@ -659,6 +666,7 @@ function App() {
           onOpenSummary={handleOpenSummary}
           onOpenTranscript={handleOpenTranscript}
           onOpenInEditorTab={handleOpenInEditorTab}
+          onOpenInEditorTabRight={handleOpenInEditorTabRight}
           onEdit={handleEditAgent}
           onGoToSeat={handleGoToSeat}
           onCloseAgent={handleCloseAgent}

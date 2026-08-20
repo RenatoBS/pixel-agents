@@ -346,7 +346,7 @@ export interface FocusAgent {
   target?: FocusAgentTarget;
 }
 
-export type FocusAgentTarget = 'terminal' | 'conversation' | 'editorTab';
+export type FocusAgentTarget = 'terminal' | 'conversation' | 'editorTab' | 'editorTabRight';
 
 export interface CloseAgent {
   type: 'closeAgent';

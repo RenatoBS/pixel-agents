@@ -295,12 +295,59 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    * into an editor-area tab, so it sits alongside file tabs instead of the
    * bottom panel. `workbench.action.terminal.moveToEditor` acts on whichever
    * terminal is currently active, so the terminal is shown/focused first.
+   *
+   * When `toRightGroup` is set, the freshly-moved editor tab is then pushed
+   * into a new editor group on the right (`workbench.action.moveEditorToRightGroup`)
+   * instead of staying in the main editor area.
    */
-  private async openAgentTerminalInEditorTab(agent: AgentState): Promise<void> {
+  private async openAgentTerminalInEditorTab(
+    agent: AgentState,
+    toRightGroup = false,
+  ): Promise<void> {
     const terminal = this.prepareAgentTerminal(agent);
     if (!terminal) return;
     terminal.show();
     await vscode.commands.executeCommand('workbench.action.terminal.moveToEditor');
+    if (toRightGroup) {
+      await vscode.commands.executeCommand('workbench.action.moveEditorToRightGroup');
+    }
+  }
+
+  /**
+   * Open generated markdown (agent summary / history) as a RENDERED preview
+   * rather than raw source -- these are reports to read, not files to edit.
+   *
+   * The document is written to a temp file rather than opened untitled: the
+   * preview tab takes its name from the document, so an untitled doc would show
+   * up as "Preview Untitled-1" with nothing identifying the agent. Reusing one
+   * path per (agent, kind) also means reopening a report replaces its own tab
+   * instead of stacking a new one each time.
+   */
+  private async showMarkdownPreview(
+    markdown: string | null,
+    agentId: number,
+    kind: 'summary' | 'history',
+  ): Promise<void> {
+    if (!markdown) return;
+    const agent = this.store.get(agentId);
+    const name = (agent?.label || agent?.agentName || `Agent ${agentId}`).replace(
+      /[^\w.\- ]+/g,
+      '_',
+    );
+    const dir = path.join(os.tmpdir(), 'pixel-agents-reports');
+    const file = path.join(dir, `${name} — ${kind}.md`);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, markdown, 'utf-8');
+    } catch (err) {
+      console.error('[Pixel Agents] Failed to write markdown report:', err);
+      return;
+    }
+    await vscode.commands.executeCommand(
+      'markdown.showPreview',
+      vscode.Uri.file(file),
+      vscode.ViewColumn.One,
+    );
   }
 
   private initServer(): void {
@@ -392,6 +439,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           if (!message.target) return;
           if (message.target === 'editorTab') {
             await this.openAgentTerminalInEditorTab(agent);
+            return;
+          }
+          if (message.target === 'editorTabRight') {
+            await this.openAgentTerminalInEditorTab(agent, true);
             return;
           }
           if (message.target === 'conversation') {
@@ -846,29 +897,17 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           vscode.env.openExternal(vscode.Uri.file(projectDir));
         }
       } else if (message.type === 'openAgentSummary') {
-        const markdown = buildAgentSummaryMarkdown(message.id as number, this.store);
-        if (markdown) {
-          const doc = await vscode.workspace.openTextDocument({
-            content: markdown,
-            language: 'markdown',
-          });
-          await vscode.window.showTextDocument(doc, {
-            preview: false,
-            viewColumn: vscode.ViewColumn.One,
-          });
-        }
+        await this.showMarkdownPreview(
+          buildAgentSummaryMarkdown(message.id as number, this.store),
+          message.id as number,
+          'summary',
+        );
       } else if (message.type === 'openAgentTranscript') {
-        const markdown = buildAgentTranscriptMarkdown(message.id as number, this.store);
-        if (markdown) {
-          const doc = await vscode.workspace.openTextDocument({
-            content: markdown,
-            language: 'markdown',
-          });
-          await vscode.window.showTextDocument(doc, {
-            preview: false,
-            viewColumn: vscode.ViewColumn.One,
-          });
-        }
+        await this.showMarkdownPreview(
+          buildAgentTranscriptMarkdown(message.id as number, this.store),
+          message.id as number,
+          'history',
+        );
       } else if (message.type === 'exportLayout') {
         const layout = readLayoutFromFile();
         if (!layout) {

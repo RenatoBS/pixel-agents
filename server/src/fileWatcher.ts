@@ -1639,6 +1639,25 @@ export function scanGlobalProjectDirs(
 ): void {
   const now = Date.now();
   for (const provider of hookProviders.values()) {
+    // Mirror scanExternalDir's hasOrphanedInternal guard: a terminal just launched
+    // for a provider without a caller-chosen session id (Cursor/Codex) is seeded
+    // with a `pending-<providerId>-*` placeholder (see agentManager.launchNewTerminal)
+    // until its SessionStart hook resolves the real session id and reconciles it
+    // (fileWatcher.adoptExternalSessionFromHook). That reconciliation is normally
+    // fast, but for providers whose sessions live outside any tracked workspace dir
+    // (sessionDirsAreWorkspaceScoped: false -- currently only Codex), this scanner
+    // sees the real transcript directly and has no equivalent placeholder-awareness.
+    // Once the first turn's response pushes the file past the activity-filter size,
+    // a scan tick that lands before the confirming hook event (Stop/Notification/
+    // PermissionRequest) would adopt it as a second, unnamed agent and steal the
+    // session out from under the terminal the user already has open. Skip this
+    // provider's adoption entirely while such a placeholder is still pending --
+    // the reconciliation path owns it once the hook catches up.
+    const pendingMarker = `pending-${provider.id}-`;
+    const hasPendingPlaceholder = [...agents.values()].some(
+      (a) => !a.hookDelivered && a.sessionId.startsWith(pendingMarker),
+    );
+    if (hasPendingPlaceholder) continue;
     const sessions = provider.getGlobalSessions?.() ?? legacyGlobalSessions(provider);
     for (const { transcriptPath: file, projectDir } of sessions) {
       // Skip directories already tracked by workspace scanning
@@ -1660,6 +1679,13 @@ export function scanGlobalProjectDirs(
         if (stat.size < GLOBAL_SCAN_ACTIVE_MIN_SIZE) continue;
         if (now - stat.mtimeMs > GLOBAL_SCAN_ACTIVE_MAX_AGE_MS) continue;
       } catch {
+        continue;
+      }
+      // Some providers write transcripts that pass the activity filter but aren't
+      // live sessions (e.g. Codex Desktop's bulk history import) -- skip those so
+      // we don't spawn agent characters for sessions nobody is actually running.
+      if (provider.isAdoptableGlobalSession?.(file) === false) {
+        knownJsonlFiles.add(file);
         continue;
       }
 
