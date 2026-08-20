@@ -14,10 +14,15 @@ import * as path from 'path';
 
 import type { HookProvider } from '../../core/src/provider.js';
 import type { AgentStateStore } from './agentStateStore.js';
-import { DEFAULT_MAX_CONTEXT_TOKENS } from './constants.js';
+import {
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  TRANSCRIPT_PATH_RETRY_DELAY_MS,
+  TRANSCRIPT_PATH_RETRY_MAX_ATTEMPTS,
+} from './constants.js';
 import { DismissalTracker } from './dismissalTracker.js';
 import {
   adoptExternalSessionFromHook,
+  attachResolvedTranscriptPath,
   ensureProjectScan,
   isTrackedProjectDir,
   reassignAgentToFile,
@@ -227,6 +232,7 @@ export class AgentRuntime {
           );
           return;
         }
+        let adoptedAgentId: number | undefined;
         adoptExternalSessionFromHook(
           sessionId,
           resolvedTranscriptPath,
@@ -239,9 +245,22 @@ export class AgentRuntime {
           this.waitingTimers,
           this.permissionTimers,
           () => this.store.persist(),
-          (agent) => this.registerAgent(agent.sessionId, agent.id),
+          (agent) => {
+            adoptedAgentId = agent.id;
+            this.registerAgent(agent.sessionId, agent.id);
+          },
           providerId,
         );
+
+        // The first resolveTranscriptPath attempt above can race the CLI's own
+        // lazy file creation (Cursor/Codex write the transcript on first turn,
+        // not at process start) and come up empty -- adoptExternalSessionFromHook
+        // then created a hooks-only agent with no jsonlFile. Retry a few times
+        // so Summary/History (and heuristic JSONL parsing) recover once the file
+        // actually appears, instead of the agent being stuck hooks-only forever.
+        if (!resolvedTranscriptPath && provider?.resolveTranscriptPath && adoptedAgentId !== undefined) {
+          this.retryResolveTranscriptPath(adoptedAgentId, sessionId, cwd, provider, 1);
+        }
       },
       onSessionClear: (agentId, newSessionId, newTranscriptPath) => {
         if (newTranscriptPath) {
@@ -403,6 +422,40 @@ export class AgentRuntime {
       leadAgentId: lead.leadAgentId,
     });
     this.store.persist();
+  }
+
+  /** Bounded retry for providers whose transcript file didn't exist yet at
+   *  SessionStart (see the comment at the onExternalSessionDetected call site).
+   *  Stops as soon as the agent is gone or already has a jsonlFile -- through
+   *  this retry or any other path (e.g. a later /clear reassignment). */
+  private retryResolveTranscriptPath(
+    agentId: number,
+    sessionId: string,
+    cwd: string,
+    provider: HookProvider,
+    attempt: number,
+  ): void {
+    if (attempt > TRANSCRIPT_PATH_RETRY_MAX_ATTEMPTS) return;
+    setTimeout(() => {
+      const agent = this.store.get(agentId);
+      if (!agent || agent.jsonlFile) return;
+      const found = provider.resolveTranscriptPath?.(sessionId, cwd);
+      if (found) {
+        attachResolvedTranscriptPath(
+          agentId,
+          found,
+          this.store,
+          this.knownJsonlFiles,
+          this.fileWatchers,
+          this.pollingTimers,
+          this.waitingTimers,
+          this.permissionTimers,
+          () => this.store.persist(),
+        );
+        return;
+      }
+      this.retryResolveTranscriptPath(agentId, sessionId, cwd, provider, attempt + 1);
+    }, TRANSCRIPT_PATH_RETRY_DELAY_MS);
   }
 
   /** Remove all teammates of a lead agent. */

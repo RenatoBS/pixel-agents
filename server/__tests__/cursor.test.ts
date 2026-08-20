@@ -1,3 +1,5 @@
+import * as os from 'os';
+import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 
 import { cursorProvider } from '../src/providers/hook/cursor/cursor.js';
@@ -37,6 +39,26 @@ describe('cursorProvider', () => {
       const dirs = cursorProvider.getSessionDirs?.('/some/workspace');
       expect(dirs?.length).toBe(1);
       expect(dirs?.[0]).toMatch(/\.cursor[/\\]projects[/\\].+[/\\]agent-transcripts$/);
+    });
+    it('encodes the workspace path WITHOUT a leading dash (Cursor strips the leading separator; Claude keeps it)', () => {
+      // Regression test: verified against a real ~/.cursor/projects/ install --
+      // every real entry there is e.g. "Users-renato-Documents-..." never
+      // "-Users-renato-Documents-...". Reusing Claude's normalizeProjectPath
+      // unmodified (which DOES keep the leading dash, matching Claude's own
+      // ~/.claude/projects/-Users-... convention) made resolveTranscriptPath
+      // look in a directory that can never exist, permanently stranding every
+      // Cursor agent in hooks-only mode (empty jsonlFile -- Summary/History
+      // always read "no transcript found").
+      const dirs = cursorProvider.getSessionDirs?.('/Users/nobody/Projects/unique-test-workspace-xyz');
+      expect(dirs?.[0]).toBe(
+        path.join(
+          os.homedir(),
+          '.cursor',
+          'projects',
+          'Users-nobody-Projects-unique-test-workspace-xyz',
+          'agent-transcripts',
+        ),
+      );
     });
     it('returns the projects root for getAllSessionRoots', () => {
       const roots = cursorProvider.getAllSessionRoots?.();

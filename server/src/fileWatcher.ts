@@ -1281,6 +1281,45 @@ export function adoptExternalSessionFromHook(
   }
 }
 
+/**
+ * Attach a transcript file to an agent still stuck in hooks-only mode (empty
+ * `jsonlFile`) -- the retry counterpart to the immediate upgrade inside
+ * `adoptExternalSessionFromHook`'s placeholder-reconciliation branch, for
+ * providers whose `resolveTranscriptPath` raced the CLI's own lazy file
+ * creation at SessionStart and came up empty the first time (see
+ * TRANSCRIPT_PATH_RETRY_* in constants.ts). Returns true if it attached the
+ * file; false if the agent is gone or already has a transcript (nothing to do,
+ * caller should stop retrying either way).
+ */
+export function attachResolvedTranscriptPath(
+  agentId: number,
+  transcriptPath: string,
+  agents: AgentStateStore,
+  knownJsonlFiles: Set<string>,
+  fileWatchers: Map<number, fs.FSWatcher>,
+  pollingTimers: Map<number, ReturnType<typeof setInterval>>,
+  waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
+  permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
+  persistAgents: () => void,
+): boolean {
+  const agent = agents.get(agentId);
+  if (!agent || agent.jsonlFile) return false;
+
+  knownJsonlFiles.add(transcriptPath);
+  agent.jsonlFile = transcriptPath;
+  agent.fileOffset = 0; // nothing meaningful to skip -- the file was just created
+  agent.hooksOnly = undefined; // upgrade: real JSONL tailing now available
+  startFileWatching(agentId, transcriptPath, agents, fileWatchers, pollingTimers, waitingTimers, permissionTimers);
+  readNewLines(agentId, agents, waitingTimers, permissionTimers);
+  persistAgents();
+  if (debug) {
+    console.log(
+      `[Pixel Agents] Hook: Agent ${agentId} - late-resolved transcript path -> ${path.basename(transcriptPath)}`,
+    );
+  }
+  return true;
+}
+
 function adoptExternalSession(
   jsonlFile: string,
   projectDir: string,

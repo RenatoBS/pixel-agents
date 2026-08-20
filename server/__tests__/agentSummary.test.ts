@@ -136,4 +136,89 @@ describe('agent summaries', () => {
       lastAssistantText: 'Review complete',
     });
   });
+
+  it('strips Cursor prompt-wrapper tags (<timestamp>, <user_query>) down to what the user typed', () => {
+    // Exact shape captured from a real ~/.cursor/projects/**/agent-transcripts
+    // rollout: every user turn is wrapped in a <timestamp> tag, and real
+    // user-typed text lives inside a sibling <user_query> tag.
+    fs.writeFileSync(
+      transcriptPath,
+      [
+        JSON.stringify({
+          role: 'user',
+          message: {
+            content: [
+              {
+                type: 'text',
+                text: '<timestamp>Thursday, Aug 20, 2026, 10:55 AM (UTC-3)</timestamp>\n<user_query>\nolaaa\n</user_query>',
+              },
+            ],
+          },
+        }),
+        JSON.stringify({
+          role: 'assistant',
+          message: {
+            content: [{ type: 'text', text: 'Olá! Em que posso ajudar no pixel-agents hoje?' }],
+          },
+        }),
+      ].join('\n'),
+    );
+
+    expect(findRecentExchange(transcriptPath)).toEqual({
+      lastUserText: 'olaaa',
+      lastAssistantText: 'Olá! Em que posso ajudar no pixel-agents hoje?',
+    });
+  });
+
+  it('collapses a Cursor <image_files> attachment listing to a short marker', () => {
+    fs.writeFileSync(
+      transcriptPath,
+      JSON.stringify({
+        role: 'user',
+        message: {
+          content: [
+            {
+              type: 'text',
+              text:
+                '[Image]\n<image_files>\nThe following images were provided by the user and saved to the workspace for future use:\n' +
+                '1. /Users/renato/.cursor/projects/x/assets/screenshot.png\n</image_files>\n' +
+                '<timestamp>Saturday, Jul 4, 2026, 6:07 PM (UTC-3)</timestamp>',
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(findRecentExchange(transcriptPath).lastUserText).toBe('[image attached]');
+  });
+
+  it('skips a Cursor record that is pure injected <mcp_meta_tools> documentation (no <user_query>)', () => {
+    // Cursor occasionally injects MCP tool docs as its own "user"-role turn
+    // with no <user_query> tag at all -- nothing a human wrote. It must not
+    // shadow the real, earlier prompt the person actually typed.
+    fs.writeFileSync(
+      transcriptPath,
+      [
+        JSON.stringify({
+          role: 'user',
+          message: {
+            content: [
+              {
+                type: 'text',
+                text: '<timestamp>Wednesday, Jul 15, 2026, 8:47 PM (UTC-3)</timestamp>\n<user_query>\nreal question here\n</user_query>',
+              },
+            ],
+          },
+        }),
+        JSON.stringify({
+          role: 'user',
+          message: {
+            content: [{ type: 'text', text: '<mcp_meta_tools>\nYou have access to MCP tools...\n</mcp_meta_tools>' }],
+          },
+        }),
+      ].join('\n'),
+    );
+
+    expect(findRecentExchange(transcriptPath).lastUserText).toBe('real question here');
+  });
 });

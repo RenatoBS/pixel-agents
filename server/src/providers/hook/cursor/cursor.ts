@@ -72,11 +72,19 @@ export function formatToolStatus(toolName: string, input?: unknown): string {
 //
 // Cursor stores transcripts at
 //   ~/.cursor/projects/<path-encoded>/agent-transcripts/<uuid>/<uuid>.jsonl
-// where <path-encoded> is the workspace path normalized via the same convention
-// Claude uses (empirically verified against a real ~/.cursor install).
+// where <path-encoded> is the workspace path run through the same
+// non-alphanumeric -> '-' substitution Claude uses, MINUS the leading '-'
+// that substitution leaves from the path's leading '/'. Claude's own
+// directories keep that leading dash (~/.claude/projects/-Users-...); Cursor's
+// never have one (~/.cursor/projects/Users-..., verified against a real
+// ~/.cursor install: every non-numeric, non-special entry under
+// ~/.cursor/projects/ starts with the drive/root segment, never a dash).
+function normalizeCursorProjectPath(workspacePath: string): string {
+  return normalizeProjectPath(workspacePath).replace(/^-+/, '');
+}
 
 function getSessionDirs(workspacePath: string): string[] {
-  const dirName = normalizeProjectPath(workspacePath);
+  const dirName = normalizeCursorProjectPath(workspacePath);
   const projectDir = path.join(os.homedir(), '.cursor', 'projects', dirName, 'agent-transcripts');
 
   if (fs.existsSync(projectDir)) return [projectDir];

@@ -30,8 +30,42 @@ interface TranscriptMessage {
 }
 
 /**
+ * Cursor wraps the text it writes to its transcript in structural tags that
+ * are never meant for a human reader: a `<timestamp>` tag on every user turn,
+ * a `<user_query>` tag around the text a person actually typed, an
+ * `<image_files>` block listing local attachment paths, and -- when Cursor
+ * injects MCP tool documentation as its own "user"-role turn -- a whole
+ * record that's nothing but `<mcp_meta_tools>` boilerplate with no
+ * `<user_query>` at all. Strips all of that down to what a person actually
+ * wrote, or returns null when nothing did (pure injected context). Claude and
+ * Codex text never contains these tags, so this is a no-op for them.
+ */
+function cleanCursorPromptText(text: string): string | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return null;
+
+  // Genuine user-typed text lives inside <user_query>...</user_query>; prefer
+  // it over the raw blob (also drops the sibling <timestamp> tag for free).
+  const queryMatch = trimmed.match(/<user_query>([\s\S]*?)<\/user_query>/);
+  if (queryMatch) {
+    const inner = queryMatch[1].trim();
+    return inner.length > 0 ? inner : null;
+  }
+  // No <user_query> tag anywhere: an mcp_meta_tools-only record is injected
+  // tool documentation, not something the user wrote -- nothing to show.
+  if (/^<mcp_meta_tools>/.test(trimmed)) return null;
+
+  const cleaned = trimmed
+    .replace(/<timestamp>[\s\S]*?<\/timestamp>/g, '')
+    .replace(/\[Image\]\s*<image_files>[\s\S]*?<\/image_files>/g, '[image attached]')
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/**
  * Plain-text a user/assistant record's `content` reduces to, or null when it
- * carries nothing worth showing (tool_use/tool_result-only turns).
+ * carries nothing worth showing (tool_use/tool_result-only turns, or --
+ * Cursor only -- pure injected context with no text a human actually typed).
  *
  * Mirrors the CLAUDE.md note that `content` can be a string (real prompt/reply)
  * or an array of blocks (tool calls, tool results, or text chunks). Claude
@@ -39,8 +73,7 @@ interface TranscriptMessage {
  */
 function extractPlainText(content: unknown): string | null {
   if (typeof content === 'string') {
-    const trimmed = content.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    return cleanCursorPromptText(content);
   }
   if (Array.isArray(content)) {
     const text = (content as ContentBlock[])
@@ -52,7 +85,7 @@ function extractPlainText(content: unknown): string | null {
       .map((b) => b.text as string)
       .join('\n')
       .trim();
-    return text.length > 0 ? text : null;
+    return text.length > 0 ? cleanCursorPromptText(text) : null;
   }
   return null;
 }

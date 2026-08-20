@@ -1,10 +1,16 @@
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { HookProvider } from '../../core/src/provider.js';
 import { AgentRuntime } from '../src/agentRuntime.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
+import {
+  TRANSCRIPT_PATH_RETRY_DELAY_MS,
+  TRANSCRIPT_PATH_RETRY_MAX_ATTEMPTS,
+} from '../src/constants.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 
 /**
@@ -79,5 +85,95 @@ describe('AgentRuntime -- D5 foreign-session gate', () => {
     runtime.startProjectScan(claudeProvider.getSessionDirs?.(dir)?.[0] ?? dir);
     fireSessionStartThenStop('d5-tracked-dir', dir);
     expect(store.size).toBe(1);
+  });
+});
+
+/**
+ * Regression coverage for the bug reported as "Cursor Summary/History always
+ * say no transcript found": Cursor and Codex don't ship transcript_path on
+ * SessionStart (HookProvider.resolveTranscriptPath resolves it from the known
+ * on-disk layout instead), and the CLI writes that file lazily -- it can still
+ * not exist the instant the hook fires. Previously, a failed first attempt
+ * permanently stranded the agent in hooks-only mode (jsonlFile: ''), which is
+ * exactly what buildAgentSummaryMarkdown / buildAgentTranscriptMarkdown read
+ * to decide there's "no conversation transcript found yet". AgentRuntime now
+ * retries resolveTranscriptPath a bounded number of times.
+ */
+describe('AgentRuntime -- transcript path retry (lazy CLI-written transcript file)', () => {
+  let runtime: AgentRuntime;
+  let store: AgentStateStore;
+  let tmpRoot: string;
+
+  afterEach(() => {
+    runtime?.dispose();
+    vi.useRealTimers();
+    if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  function makeLazyProvider(transcriptPath: string): HookProvider {
+    // Reuses claudeProvider's normalizeHookEvent (same raw SessionStart/Stop
+    // shape) and swaps in a resolveTranscriptPath that only "sees" the file
+    // once it actually exists on disk -- exactly the race being tested.
+    return {
+      ...claudeProvider,
+      id: 'lazy-cli',
+      resolveTranscriptPath: () => (fs.existsSync(transcriptPath) ? transcriptPath : undefined),
+    };
+  }
+
+  it('recovers jsonlFile once the transcript file appears, instead of staying hooks-only forever', () => {
+    vi.useFakeTimers();
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-retry-test-'));
+    const transcriptPath = path.join(tmpRoot, 'session.jsonl');
+    const lazyProvider = makeLazyProvider(transcriptPath);
+
+    store = new AgentStateStore();
+    runtime = new AgentRuntime(store, new Map([[lazyProvider.id, lazyProvider]]));
+    runtime.watchAllSessions.current = true;
+
+    runtime.handleHookEvent('lazy-cli', {
+      hook_event_name: 'SessionStart',
+      session_id: 'lazy-sess-1',
+      source: 'startup',
+      cwd: tmpRoot,
+    });
+    runtime.handleHookEvent('lazy-cli', { hook_event_name: 'Stop', session_id: 'lazy-sess-1' });
+
+    expect(store.size).toBe(1);
+    const agent = [...store.values()][0];
+    expect(agent.jsonlFile).toBe('');
+    expect(agent.hooksOnly).toBe(true);
+
+    // The CLI finally writes its transcript a beat later.
+    fs.writeFileSync(transcriptPath, '');
+    vi.advanceTimersByTime(TRANSCRIPT_PATH_RETRY_DELAY_MS);
+
+    expect(agent.jsonlFile).toBe(transcriptPath);
+    expect(agent.hooksOnly).toBeUndefined();
+  });
+
+  it('gives up after the max attempts when the transcript file never appears', () => {
+    vi.useFakeTimers();
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-retry-test-'));
+    const transcriptPath = path.join(tmpRoot, 'never-written.jsonl');
+    const lazyProvider = makeLazyProvider(transcriptPath);
+
+    store = new AgentStateStore();
+    runtime = new AgentRuntime(store, new Map([[lazyProvider.id, lazyProvider]]));
+    runtime.watchAllSessions.current = true;
+
+    runtime.handleHookEvent('lazy-cli', {
+      hook_event_name: 'SessionStart',
+      session_id: 'lazy-sess-2',
+      source: 'startup',
+      cwd: tmpRoot,
+    });
+    runtime.handleHookEvent('lazy-cli', { hook_event_name: 'Stop', session_id: 'lazy-sess-2' });
+
+    const agent = [...store.values()][0];
+    vi.advanceTimersByTime(TRANSCRIPT_PATH_RETRY_DELAY_MS * (TRANSCRIPT_PATH_RETRY_MAX_ATTEMPTS + 2));
+
+    expect(agent.jsonlFile).toBe('');
+    expect(agent.hooksOnly).toBe(true);
   });
 });

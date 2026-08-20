@@ -29,6 +29,16 @@ export const EXTERNAL_STALE_CHECK_INTERVAL_MS = 30_000;
  *  so the file's mtime becomes stale before the dismissal expires. */
 export const DISMISSED_COOLDOWN_MS = 180_000; // 3 minutes
 
+/** Retry cadence for `HookProvider.resolveTranscriptPath` right after SessionStart.
+ *  Providers that don't ship transcript_path (Cursor, Codex) write their transcript
+ *  file lazily -- it may not exist yet the instant the hook fires. Without a retry,
+ *  that race permanently strands the agent in hooks-only mode (empty jsonlFile),
+ *  which is invisible in the UI except that Summary/History always read "no
+ *  transcript found" and heuristic-mode JSONL parsing (context gauge, sub-agent
+ *  detection) never engages. */
+export const TRANSCRIPT_PATH_RETRY_DELAY_MS = 1000;
+export const TRANSCRIPT_PATH_RETRY_MAX_ATTEMPTS = 8;
+
 // ── Context Window Usage ────────────────────────────────────
 /** Window size assumed until a transcript proves otherwise. Transcripts never
  *  state the model's context limit, so this is the floor, not the truth. */
