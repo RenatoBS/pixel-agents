@@ -16,13 +16,11 @@ interface CharacterContextMenuProps {
   character: Character | undefined;
   onClose: () => void;
   onOpenConversation: (id: number) => void;
-  onFocusTerminal: (id: number) => void;
   onOpenSummary: (id: number) => void;
   onOpenTranscript: (id: number) => void;
   onOpenInEditorTab: (id: number) => void;
   onOpenInEditorTabRight: (id: number) => void;
   onEdit: (id: number) => void;
-  onGoToSeat: (id: number) => void;
   onCloseAgent: (id: number) => void;
 }
 
@@ -31,13 +29,11 @@ export function CharacterContextMenu({
   character,
   onClose,
   onOpenConversation,
-  onFocusTerminal,
   onOpenSummary,
   onOpenTranscript,
   onOpenInEditorTab,
   onOpenInEditorTabRight,
   onEdit,
-  onGoToSeat,
   onCloseAgent,
 }: CharacterContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -152,16 +148,6 @@ export function CharacterContextMenu({
                   History
                 </DropdownItem>
               )}
-              {canFocusTerminal && (
-                <DropdownItem
-                  onClick={() => {
-                    onFocusTerminal(character.id);
-                    onClose();
-                  }}
-                >
-                  Focus terminal
-                </DropdownItem>
-              )}
               {canOpenInEditorTabRight && (
                 <DropdownItem
                   onClick={() => {
@@ -170,16 +156,6 @@ export function CharacterContextMenu({
                   }}
                 >
                   Terminal in Right
-                </DropdownItem>
-              )}
-              {canGoToSeat && (
-                <DropdownItem
-                  onClick={() => {
-                    onGoToSeat(character.id);
-                    onClose();
-                  }}
-                >
-                  Go to seat
                 </DropdownItem>
               )}
               {canClose && (

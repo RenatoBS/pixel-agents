@@ -281,16 +281,8 @@ function App() {
     [editingAgentId],
   );
 
-  const handleGoToSeat = useCallback((id: number) => {
-    getOfficeState().sendToSeat(id);
-  }, []);
-
   const handleOpenConversation = useCallback((agentId: number) => {
     sendFocusAgent(agentId, 'conversation');
-  }, []);
-
-  const handleFocusTerminal = useCallback((agentId: number) => {
-    sendFocusAgent(agentId, 'terminal');
   }, []);
 
   const handleOpenInEditorTab = useCallback((agentId: number) => {
@@ -662,13 +654,11 @@ function App() {
           character={officeState.characters.get(characterMenu.id)}
           onClose={handleDismissContextMenu}
           onOpenConversation={handleOpenConversation}
-          onFocusTerminal={handleFocusTerminal}
           onOpenSummary={handleOpenSummary}
           onOpenTranscript={handleOpenTranscript}
           onOpenInEditorTab={handleOpenInEditorTab}
           onOpenInEditorTabRight={handleOpenInEditorTabRight}
           onEdit={handleEditAgent}
-          onGoToSeat={handleGoToSeat}
           onCloseAgent={handleCloseAgent}
         />
       )}

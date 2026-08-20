@@ -131,11 +131,9 @@ export function BottomToolbar({
             {/* Hide launch options in standalone browser mode (no terminal to interact with) */}
             {!isBrowserRuntime && (
               <>
-                {LAUNCH_PROVIDERS.map((provider) => (
-                  <DropdownItem key={provider.id} onClick={() => beginLaunch(provider.id)}>
-                    + {provider.label}
-                  </DropdownItem>
-                ))}
+                <DropdownItem onClick={() => beginLaunch(LAUNCH_PROVIDERS[0].id)}>
+                  + Agent
+                </DropdownItem>
                 <div className="border-t-2 border-border my-4" />
               </>
             )}
