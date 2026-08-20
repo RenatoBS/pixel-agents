@@ -3,7 +3,11 @@ import { useEffect, useState } from 'react';
 import { Button } from '../../components/ui/Button.js';
 import {
   AGENT_LABEL_PANEL_GAP_PX,
+  AGENT_LABEL_PANEL_VERTICAL_LIFT_PX,
   AGENT_LABEL_VERTICAL_LIFT_PX,
+  AGENT_NAME_LABEL_BACKGROUND,
+  AGENT_NAME_LABEL_BORDER,
+  AGENT_NAME_LABEL_BOX_SHADOW,
   AGENT_NAME_LABEL_TEXT_SHADOW,
   CHARACTER_SITTING_OFFSET_PX,
   CONTEXT_GAUGE_BG,
@@ -84,10 +88,22 @@ export function ToolOverlay({
         const isSelected = selectedId === id;
         const isHovered = hoveredId === id;
         const isSub = ch.isSubagent;
-        // Every non-sub-agent character shows a name -- the user-assigned
-        // label, or the underlying CLI's name when none was set.
-        const hasLabel = !isSub;
-        const displayLabel = ch.label || providerDisplayLabel(ch.providerId);
+        const parentCh =
+          isSub && ch.parentAgentId !== null
+            ? officeState.characters.get(ch.parentAgentId)
+            : undefined;
+        const subagent = isSub ? subagentCharacters.find((sub) => sub.id === id) : undefined;
+        const isSpawnedCharacter = isSub || ch.leadAgentId !== undefined;
+        // Spawned characters are explicitly tagged as sub-agents. A transient
+        // Task sub-agent inherits its parent's name when available; named
+        // teammates keep their own role name.
+        const spawnedName = isSub
+          ? parentCh?.label || subagent?.label || providerDisplayLabel(parentCh?.providerId)
+          : ch.label || ch.agentName || providerDisplayLabel(ch.providerId);
+        const displayLabel = isSpawnedCharacter
+          ? `[s] ${spawnedName}`
+          : ch.label || providerDisplayLabel(ch.providerId);
+        const hasLabel = true;
         const showPanel = alwaysShowOverlay || isSelected || isHovered;
 
         // Activity panel: hovered, selected, or always-show. A user-assigned
@@ -122,6 +138,10 @@ export function ToolOverlay({
                     transform: `translateY(-${AGENT_LABEL_VERTICAL_LIFT_PX}px)`,
                     fontWeight: 'bold',
                     color: providerLabelColor(ch.providerId),
+                    backgroundColor: AGENT_NAME_LABEL_BACKGROUND,
+                    border: AGENT_NAME_LABEL_BORDER,
+                    boxShadow: AGENT_NAME_LABEL_BOX_SHADOW,
+                    padding: '1px 4px 2px',
                     textShadow: AGENT_NAME_LABEL_TEXT_SHADOW,
                   }}
                   data-testid="agent-label"
@@ -190,9 +210,13 @@ export function ToolOverlay({
                   bottom: '100%',
                   left: '50%',
                   transform: 'translateX(-50%)',
-                  marginBottom: AGENT_LABEL_PANEL_GAP_PX + AGENT_LABEL_VERTICAL_LIFT_PX,
+                  marginBottom: AGENT_LABEL_PANEL_GAP_PX + AGENT_LABEL_PANEL_VERTICAL_LIFT_PX,
                   fontWeight: 'bold',
                   color: providerLabelColor(ch.providerId),
+                  backgroundColor: AGENT_NAME_LABEL_BACKGROUND,
+                  border: AGENT_NAME_LABEL_BORDER,
+                  boxShadow: AGENT_NAME_LABEL_BOX_SHADOW,
+                  padding: '1px 4px 2px',
                   textShadow: AGENT_NAME_LABEL_TEXT_SHADOW,
                 }}
                 data-testid="agent-label"
@@ -223,7 +247,7 @@ export function ToolOverlay({
                 <span
                   className="overflow-hidden text-ellipsis block leading-none"
                   style={{
-                    fontSize: isSub ? '20px' : '22px',
+                    fontSize: isSub ? '22px' : '24px',
                     fontStyle: isSub ? 'italic' : undefined,
                   }}
                 >

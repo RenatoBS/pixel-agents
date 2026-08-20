@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 
 import type { AgentStateStore } from './agentStateStore.js';
 import { CONTEXT_SEED_TAIL_BYTES } from './constants.js';
@@ -13,8 +14,19 @@ interface ContentBlock {
 
 interface TranscriptRecord {
   type?: string;
+  role?: string;
   message?: { content?: unknown };
   content?: unknown;
+  payload?: {
+    type?: string;
+    role?: string;
+    content?: unknown;
+  };
+}
+
+interface TranscriptMessage {
+  role: 'user' | 'assistant';
+  content: unknown;
 }
 
 /**
@@ -22,8 +34,8 @@ interface TranscriptRecord {
  * carries nothing worth showing (tool_use/tool_result-only turns).
  *
  * Mirrors the CLAUDE.md note that `content` can be a string (real prompt/reply)
- * or an array of blocks (tool calls, tool results, or `type: 'text'` chunks) --
- * only the string case and the text blocks are prose.
+ * or an array of blocks (tool calls, tool results, or text chunks). Claude
+ * calls prose blocks `text`; Codex uses `input_text` and `output_text`.
  */
 function extractPlainText(content: unknown): string | null {
   if (typeof content === 'string') {
@@ -32,12 +44,47 @@ function extractPlainText(content: unknown): string | null {
   }
   if (Array.isArray(content)) {
     const text = (content as ContentBlock[])
-      .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+      .filter(
+        (b) =>
+          (b?.type === 'text' || b?.type === 'input_text' || b?.type === 'output_text') &&
+          typeof b.text === 'string',
+      )
       .map((b) => b.text as string)
       .join('\n')
       .trim();
     return text.length > 0 ? text : null;
   }
+  return null;
+}
+
+/**
+ * Extract a conversational message from either Claude/Cursor's flat transcript
+ * records or Codex's rollout envelopes. Tool-only and developer records are
+ * deliberately ignored: a Summary should show the last human/agent exchange,
+ * not implementation chatter or tool payloads.
+ */
+function extractTranscriptMessage(record: TranscriptRecord): TranscriptMessage | null {
+  if (record.type === 'user' || record.type === 'assistant') {
+    return {
+      role: record.type,
+      content: record.message?.content ?? record.content,
+    };
+  }
+
+  // Cursor's transcript records put the role at the top level instead of in
+  // `type`, while retaining the same message.content blocks as Claude.
+  if (record.role === 'user' || record.role === 'assistant') {
+    return { role: record.role, content: record.message?.content ?? record.content };
+  }
+
+  if (
+    (record.type === 'response_item' || record.type === 'event_msg') &&
+    record.payload?.type === 'message' &&
+    (record.payload.role === 'user' || record.payload.role === 'assistant')
+  ) {
+    return { role: record.payload.role, content: record.payload.content };
+  }
+
   return null;
 }
 
@@ -92,12 +139,12 @@ export function findRecentExchange(jsonlFile: string): RecentExchange {
     } catch {
       continue;
     }
-    const content = record.message?.content ?? record.content;
-    if (record.type === 'user' && !result.lastUserText) {
-      const plain = extractPlainText(content);
+    const message = extractTranscriptMessage(record);
+    if (message?.role === 'user' && !result.lastUserText) {
+      const plain = extractPlainText(message.content);
       if (plain) result.lastUserText = truncate(plain);
-    } else if (record.type === 'assistant' && !result.lastAssistantText) {
-      const plain = extractPlainText(content);
+    } else if (message?.role === 'assistant' && !result.lastAssistantText) {
+      const plain = extractPlainText(message.content);
       if (plain) result.lastAssistantText = truncate(plain);
     }
   }
@@ -118,8 +165,12 @@ export function buildAgentSummaryMarkdown(agentId: number, store: AgentStateStor
   const lines: string[] = [`# ${title}`, ''];
 
   lines.push('## Overview', '');
-  lines.push(`- **Folder:** ${agent.folderName ?? agent.projectDir}`);
-  lines.push(`- **Path:** \`${agent.projectDir}\``);
+  const workingDirectory = agent.workingDirectory ?? agent.projectDir;
+  lines.push(`- **Folder:** ${agent.folderName ?? path.basename(workingDirectory)}`);
+  lines.push(`- **Path:** \`${workingDirectory}\``);
+  if (agent.workingDirectory && agent.workingDirectory !== agent.projectDir) {
+    lines.push(`- **Transcript storage:** \`${agent.projectDir}\``);
+  }
   lines.push(`- **Provider:** ${agent.providerId ?? 'claude'}`);
   if (agent.sessionId) lines.push(`- **Session ID:** \`${agent.sessionId}\``);
   if (agent.teamName) {
@@ -201,11 +252,11 @@ export function buildAgentTranscriptMarkdown(
     } catch {
       continue;
     }
-    const content = record.message?.content ?? record.content;
-    if (record.type !== 'user' && record.type !== 'assistant') continue;
-    const plain = extractPlainText(content);
+    const message = extractTranscriptMessage(record);
+    if (!message) continue;
+    const plain = extractPlainText(message.content);
     if (!plain) continue;
-    const heading = record.type === 'user' ? 'User' : 'Assistant';
+    const heading = message.role === 'user' ? 'User' : 'Assistant';
     lines.push(`## ${heading}`, '', plain, '');
     turnCount++;
   }

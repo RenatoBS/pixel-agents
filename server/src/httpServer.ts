@@ -167,6 +167,7 @@ function registerWebSocketRoute(app: FastifyInstance, options: HttpServerOptions
         parentAgentId: agent.leadAgentId,
         teamName: agent.teamName,
         hooksOnly: agent.hooksOnly || undefined,
+        terminalAvailable: false,
         palette: agent.palette,
         hueShift: agent.hueShift,
         providerId: agent.providerId,

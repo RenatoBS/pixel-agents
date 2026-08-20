@@ -102,6 +102,30 @@ function getAllSessionRoots(): string[] {
   return [path.join(os.homedir(), '.cursor', 'projects')];
 }
 
+function getGlobalSessions(): Array<{ transcriptPath: string; projectDir: string }> {
+  const sessions: Array<{ transcriptPath: string; projectDir: string }> = [];
+  for (const root of getAllSessionRoots()) {
+    try {
+      for (const project of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!project.isDirectory()) continue;
+        const projectDir = path.join(root, project.name, 'agent-transcripts');
+        try {
+          for (const session of fs.readdirSync(projectDir, { withFileTypes: true })) {
+            if (!session.isDirectory()) continue;
+            const transcriptPath = path.join(projectDir, session.name, `${session.name}.jsonl`);
+            if (fs.existsSync(transcriptPath)) sessions.push({ transcriptPath, projectDir });
+          }
+        } catch {
+          // Some project folders have no agent transcripts yet. Keep scanning.
+        }
+      }
+    } catch {
+      // A missing or changing session directory is normal during startup.
+    }
+  }
+  return sessions;
+}
+
 /** Cursor's SessionStart hook doesn't ship transcript_path -- resolve it from the
  *  known layout (<dir>/<sessionId>/<sessionId>.jsonl) once the real session id
  *  arrives via the hook, so external-session adoption gets a real transcript
@@ -285,6 +309,7 @@ export const cursorProvider: HookProvider = {
 
   getSessionDirs,
   getAllSessionRoots,
+  getGlobalSessions,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
   resolveTranscriptPath,

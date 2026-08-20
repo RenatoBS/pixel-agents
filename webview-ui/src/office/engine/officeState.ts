@@ -647,6 +647,10 @@ export class OfficeState {
     if (parentCh) ch.dir = parentCh.dir;
     ch.isSubagent = true;
     ch.parentAgentId = parentAgentId;
+    // A sub-agent is part of its parent's CLI session. Inherit the provider so
+    // its visual identity never falls back to the legacy Claude default.
+    ch.providerId = parentCh?.providerId;
+    ch.folderName = parentCh?.folderName;
     ch.matrixEffect = 'spawn';
     ch.matrixEffectTimer = 0;
     ch.matrixEffectSeeds = matrixEffectSeeds();
@@ -1017,6 +1021,13 @@ export class OfficeState {
     const ch = this.characters.get(id);
     if (!ch) return;
     ch.isHeadless = headless;
+  }
+
+  /** Record whether the host can focus an integrated terminal for this agent. */
+  setTerminalAvailable(id: number, available: boolean): void {
+    const ch = this.characters.get(id);
+    if (!ch) return;
+    ch.terminalAvailable = available;
   }
 
   setAgentLabel(id: number, label: string | undefined): void {

@@ -66,8 +66,11 @@ export function CharacterContextMenu({
 
   const isSub = character.isSubagent;
   const canOpenConversation = !isBrowserRuntime;
-  const canFocusTerminal = !character.isHeadless;
-  const canOpenInEditorTab = !isBrowserRuntime && !character.isHeadless;
+  // `isHeadless` is a visual cue and can be stale during restore/linking. The
+  // host reports terminal availability from the real Terminal reference.
+  const hasTerminal = character.terminalAvailable ?? !character.isHeadless;
+  const canFocusTerminal = hasTerminal;
+  const canOpenInEditorTab = !isBrowserRuntime && hasTerminal;
   const canOpenSummary = !isBrowserRuntime;
   const canOpenTranscript = !isBrowserRuntime;
   const canRename = !isSub;
@@ -97,7 +100,7 @@ export function CharacterContextMenu({
             onClose();
           }}
         >
-          Open conversation
+          Open extension
         </DropdownItem>
       )}
       {canOpenTranscript && (
@@ -107,7 +110,7 @@ export function CharacterContextMenu({
             onClose();
           }}
         >
-          Open conversation in tab
+          History
         </DropdownItem>
       )}
       {canFocusTerminal && (

@@ -26,6 +26,7 @@ export interface PendingAgent {
   seatId?: string;
   folderName?: string;
   isHeadless?: boolean;
+  terminalAvailable?: boolean;
   providerId?: string;
   label?: string;
 }
@@ -44,7 +45,9 @@ export interface ExistingAgentsOffice {
     providerId?: string,
   ) => void;
   setHeadless: (id: number, headless: boolean) => void;
+  setTerminalAvailable: (id: number, available: boolean) => void;
   setAgentLabel: (id: number, label: string | undefined) => void;
+  setCharacterAppearance: (id: number, palette: number, hueShift: number) => void;
 }
 
 /**
@@ -64,6 +67,7 @@ export function reconcileExistingAgents(
   headlessAgents: Record<number, boolean> = {},
   providerIds: Record<number, string> = {},
   labels: Record<number, string> = {},
+  terminalAvailability: Record<number, boolean> = {},
 ): boolean {
   let addedDirectly = false;
   for (const id of incoming) {
@@ -77,6 +81,9 @@ export function reconcileExistingAgents(
       isHeadless: headlessAgents[id] === true,
       providerId: providerIds[id],
       label: labels[id],
+      ...(terminalAvailability[id] !== undefined
+        ? { terminalAvailable: terminalAvailability[id] }
+        : {}),
     };
     if (layoutReady) {
       if (!os.characters.has(p.id)) {
@@ -91,8 +98,24 @@ export function reconcileExistingAgents(
           p.providerId,
         );
         if (p.isHeadless) os.setHeadless(p.id, true);
+        if (p.terminalAvailable !== undefined) {
+          os.setTerminalAvailable(p.id, p.terminalAvailable);
+        }
         if (p.label) os.setAgentLabel(p.id, p.label);
         addedDirectly = true;
+      } else {
+        // A buffered agentCreated can race ahead of existingAgents during a
+        // webview reload. Apply persisted display fields even when the
+        // character already exists, otherwise its temporary default palette
+        // (and, on older broadcasts, name) wins over the saved state.
+        if (p.palette !== undefined && p.hueShift !== undefined) {
+          os.setCharacterAppearance(p.id, p.palette, p.hueShift);
+        }
+        if (p.label !== undefined) os.setAgentLabel(p.id, p.label);
+        if (p.isHeadless) os.setHeadless(p.id, true);
+        if (p.terminalAvailable !== undefined) {
+          os.setTerminalAvailable(p.id, p.terminalAvailable);
+        }
       }
     } else {
       pending.push(p);

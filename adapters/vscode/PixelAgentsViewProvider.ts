@@ -8,7 +8,10 @@ import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 import { buildAgentDiagnostics } from '../../server/src/agentDiagnostics.js';
 import { AgentRuntime } from '../../server/src/agentRuntime.js';
 import { AgentStateStore } from '../../server/src/agentStateStore.js';
-import { buildAgentSummaryMarkdown, buildAgentTranscriptMarkdown } from '../../server/src/agentSummary.js';
+import {
+  buildAgentSummaryMarkdown,
+  buildAgentTranscriptMarkdown,
+} from '../../server/src/agentSummary.js';
 import type {
   LoadedAssets,
   LoadedCharacterSprites,
@@ -28,6 +31,7 @@ import {
 } from '../../server/src/assetLoader.js';
 import { loadAllCharacters, loadAllFurniture, loadAllPets } from '../../server/src/assetReload.js';
 import { readConfig, writeConfig } from '../../server/src/configPersistence.js';
+import { HUE_SHIFT_MAX_DEG, PALETTE_COUNT } from '../../server/src/constants.js';
 import { setFolderNameResolver, setTerminalAdapter } from '../../server/src/fileWatcher.js';
 import type { LayoutWatcher } from '../../server/src/layoutPersistence.js';
 import {
@@ -39,10 +43,12 @@ import { PathSet } from '../../server/src/pathKey.js';
 import {
   bundledProviders,
   claudeProvider,
+  inferProviderIdFromTranscriptPath,
   installAllHooks,
   uninstallAllHooks,
 } from '../../server/src/providers/index.js';
 import { PixelAgentsServer } from '../../server/src/server.js';
+import type { AgentState } from '../../server/src/types.js';
 import {
   DEFAULT_PROVIDER_ID,
   getProjectDirPath,
@@ -98,6 +104,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   // Root path of bundled assets (set once on first load)
   private assetsRoot: string | null = null;
 
+  // Character sprites are loaded asynchronously. Retain their count so the
+  // same palette validation used by the standalone host also accepts external
+  // sprite packs in the VS Code host.
+  private characterPaletteCount: number | undefined;
+
   // Cross-window layout sync
   layoutWatcher: LayoutWatcher | null = null;
 
@@ -126,6 +137,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         parentAgentId: agent.leadAgentId,
         teamName: agent.teamName,
         hooksOnly: agent.hooksOnly || undefined,
+        terminalAvailable: !!this.resolveTerminalOwner(agent)?.terminalRef,
         palette: agent.palette,
         hueShift: agent.hueShift,
         providerId: agent.providerId,
@@ -209,20 +221,39 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   }
 
   /** Reveal the agent's integrated terminal, or its lead's when this agent is a teammate. */
-  private showAgentTerminal(agent: { terminalRef?: vscode.Terminal; leadAgentId?: number }): void {
-    this.resolveAgentTerminal(agent)?.show();
+  private showAgentTerminal(agent: AgentState): void {
+    this.prepareAgentTerminal(agent)?.show();
   }
 
-  /** The agent's own integrated terminal, or its lead's when this agent is a teammate. */
-  private resolveAgentTerminal(agent: {
-    terminalRef?: vscode.Terminal;
-    leadAgentId?: number;
-  }): vscode.Terminal | undefined {
-    if (agent.terminalRef) return agent.terminalRef;
+  /** The state that owns this agent's terminal (the Lead for teammates). */
+  private resolveTerminalOwner(agent: AgentState): AgentState | undefined {
+    if (agent.terminalRef) return agent;
     if (agent.leadAgentId !== undefined) {
-      return this.store.get(agent.leadAgentId)?.terminalRef;
+      return this.store.get(agent.leadAgentId);
     }
     return undefined;
+  }
+
+  /**
+   * Return a terminal already prepared for the exact agent session. Codex
+   * terminal names are not session identifiers, so a terminal restored by VS
+   * Code must receive `codex resume <sessionId>` once before we focus or move it.
+   */
+  private prepareAgentTerminal(agent: AgentState): vscode.Terminal | undefined {
+    const owner = this.resolveTerminalOwner(agent);
+    const terminal = owner?.terminalRef;
+    if (!owner || !terminal || !owner.needsTerminalResume) return terminal;
+
+    const provider = bundledProviders.get(owner.providerId ?? DEFAULT_PROVIDER_ID);
+    const resume =
+      owner.sessionId.startsWith('pending-') || !provider?.buildResumeCommand
+        ? undefined
+        : provider.buildResumeCommand(owner.sessionId, owner.workingDirectory ?? owner.projectDir);
+    if (!resume) return terminal;
+
+    terminal.sendText([resume.command, ...resume.args].join(' '));
+    owner.needsTerminalResume = false;
+    return terminal;
   }
 
   /**
@@ -231,11 +262,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    * bottom panel. `workbench.action.terminal.moveToEditor` acts on whichever
    * terminal is currently active, so the terminal is shown/focused first.
    */
-  private async openAgentTerminalInEditorTab(agent: {
-    terminalRef?: vscode.Terminal;
-    leadAgentId?: number;
-  }): Promise<void> {
-    const terminal = this.resolveAgentTerminal(agent);
+  private async openAgentTerminalInEditorTab(agent: AgentState): Promise<void> {
+    const terminal = this.prepareAgentTerminal(agent);
     if (!terminal) return;
     terminal.show();
     await vscode.commands.executeCommand('workbench.action.terminal.moveToEditor');
@@ -321,20 +349,29 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       } else if (message.type === 'focusAgent') {
         const agent = this.store.get(message.id);
         if (agent) {
+          // A normal character click only selects/follows the character in the
+          // canvas. It deliberately sends no focus request. Treat an omitted
+          // target from an older webview the same way, rather than opening a
+          // companion extension (which previously defaulted to Claude).
+          if (!message.target) return;
           if (message.target === 'editorTab') {
             await this.openAgentTerminalInEditorTab(agent);
             return;
           }
-          // The companion UI (e.g. claude-vscode.sidebar.open) can only reveal
-          // whatever conversation it's currently showing -- the official Claude
-          // Code extension has no command that targets a session by id, so
-          // this is a best-effort reveal, NOT guaranteed to land on this
-          // agent's exact conversation. Preferred anyway (over the terminal)
-          // by default; pass target: 'terminal' for the guaranteed-exact one.
-          const preferConversation = message.target !== 'terminal';
-          if (preferConversation) {
+          if (message.target === 'conversation') {
+            // Legacy persisted agents may predate providerId. Infer it from
+            // their transcript before revealing a companion UI so a Codex or
+            // Cursor conversation never falls through to Claude.
+            const providerId =
+              agent.providerId ??
+              inferProviderIdFromTranscriptPath(agent.jsonlFile) ??
+              DEFAULT_PROVIDER_ID;
+            if (!agent.providerId) {
+              agent.providerId = providerId;
+              this.store.persist();
+            }
             const opened = await tryOpenCompanionConversation(
-              agent.providerId ?? DEFAULT_PROVIDER_ID,
+              providerId,
               'focus',
             );
             if (opened) return;
@@ -362,9 +399,38 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           this.store.broadcast({ type: 'agentLabel', id: message.id, label: agent.label ?? '' });
         }
       } else if (message.type === 'saveAgentSeats') {
-        // Store seat assignments in a separate key (never touched by persistAgents)
-        console.log(`[Pixel Agents] State: saveAgentSeats:`, JSON.stringify(message.seats));
-        this.adapter.saveSeats(message.seats);
+        // Store seat assignments separately, but mirror visual choices into
+        // AgentState as well. Restore emits agentCreated before the saved-seat
+        // payload is reconciled, and without this mirror that first event uses
+        // a default appearance and can overwrite the user's chosen one.
+        const seats = message.seats as Record<
+          string,
+          { palette?: number; hueShift?: number; seatId?: string }
+        >;
+        const paletteCount = this.characterPaletteCount ?? PALETTE_COUNT;
+        for (const [idString, meta] of Object.entries(seats)) {
+          const agent = this.store.get(Number(idString));
+          if (!agent) continue;
+          if (
+            meta.palette !== undefined &&
+            Number.isInteger(meta.palette) &&
+            meta.palette >= 0 &&
+            meta.palette < paletteCount
+          ) {
+            agent.palette = meta.palette;
+          }
+          if (
+            meta.hueShift !== undefined &&
+            Number.isInteger(meta.hueShift) &&
+            meta.hueShift >= 0 &&
+            meta.hueShift <= HUE_SHIFT_MAX_DEG
+          ) {
+            agent.hueShift = meta.hueShift;
+          }
+        }
+        console.log(`[Pixel Agents] State: saveAgentSeats:`, JSON.stringify(seats));
+        this.adapter.saveSeats(seats);
+        this.store.persist();
       } else if (message.type === 'saveLayout') {
         this.layoutWatcher?.markOwnWrite();
         writeLayoutToFile(message.layout as Record<string, unknown>);
@@ -605,7 +671,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             console.log(`[Extension] projectDir (${provider.id}):`, dir);
             if (scannedDirs.has(dir)) continue;
             scannedDirs.add(dir);
-            this.runtime.startProjectScan(dir);
+            this.runtime.startProjectScan(dir, undefined, provider.id);
           }
         };
         scanAllProviderDirs();
@@ -666,6 +732,9 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
             // Load character sprites (bundled + external)
             const charSprites = await this.loadAllCharacterSprites();
+            if (charSprites) {
+              this.characterPaletteCount = charSprites.characters.length;
+            }
             if (charSprites && this.webview) {
               console.log(
                 `[Extension] ${charSprites.characters.length} character sprites loaded, sending to webview`,

@@ -109,8 +109,11 @@ export function providerDisplayLabel(providerId?: string): string {
   return LAUNCH_PROVIDERS.find((p) => p.id === providerId)?.label ?? LAUNCH_PROVIDERS[0].label;
 }
 
-/** Outline behind the name label above a character now that it renders as
- *  plain text (no background panel) over a variable-color floor. */
+/** Compact, translucent nameplate treatment keeps provider-colored labels
+ *  legible over floor tiles without competing with the activity panel. */
+export const AGENT_NAME_LABEL_BACKGROUND = 'rgba(15, 23, 42, 0.76)';
+export const AGENT_NAME_LABEL_BORDER = 'none';
+export const AGENT_NAME_LABEL_BOX_SHADOW = '0 1px 0 rgba(0, 0, 0, 0.55)';
 export const AGENT_NAME_LABEL_TEXT_SHADOW =
   '1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000';
 
@@ -254,8 +257,11 @@ export const TOOL_OVERLAY_VERTICAL_OFFSET = 32;
 export const AGENT_LABEL_MAX_LENGTH = 24;
 /** Extra CSS pixels to lift the nameplate above the activity overlay / head. */
 export const AGENT_LABEL_VERTICAL_LIFT_PX = 28;
-/** Gap between the nameplate and the activity panel below it. */
-export const AGENT_LABEL_PANEL_GAP_PX = 6;
+/** Space between the character nameplate and its activity panel. */
+export const AGENT_LABEL_PANEL_GAP_PX = 0;
+/** Extra lift only while an activity panel is visible. This leaves the
+ *  no-panel name position unchanged. */
+export const AGENT_LABEL_PANEL_VERTICAL_LIFT_PX = 14;
 /** Context menu above a right-clicked character. Above overlays (41–42), below modals (50). */
 export const CONTEXT_MENU_Z_INDEX = 45;
 export const CONTEXT_MENU_ESTIMATED_WIDTH_PX = 180;

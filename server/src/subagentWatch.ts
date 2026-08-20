@@ -75,6 +75,7 @@ export class SubagentWatch {
       sessionId: lead.sessionId,
       terminalRef: undefined,
       isExternal: true,
+      workingDirectory: lead.workingDirectory,
       projectDir: lead.projectDir,
       jsonlFile: entry.jsonlPath,
       fileOffset: 0,
@@ -94,6 +95,9 @@ export class SubagentWatch {
       seenUnknownRecordTypes: new Set(),
       contextTokens: 0,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+      // The shadow watcher parses the spawned transcript with the same CLI
+      // conventions as its Lead.
+      providerId: lead.providerId,
       leadAgentId: leadId,
       spawnToolUseId: entry.toolUseId,
     };

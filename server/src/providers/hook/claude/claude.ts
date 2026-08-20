@@ -114,6 +114,29 @@ function getAllSessionRoots(): string[] {
   return [path.join(os.homedir(), '.claude', 'projects')];
 }
 
+function getGlobalSessions(): Array<{ transcriptPath: string; projectDir: string }> {
+  const sessions: Array<{ transcriptPath: string; projectDir: string }> = [];
+  for (const root of getAllSessionRoots()) {
+    try {
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const projectDir = path.join(root, entry.name);
+        try {
+          for (const file of fs.readdirSync(projectDir)) {
+            if (file.endsWith('.jsonl'))
+              sessions.push({ transcriptPath: path.join(projectDir, file), projectDir });
+          }
+        } catch {
+          // One deleted project folder must not hide the rest of the sessions.
+        }
+      }
+    } catch {
+      // A missing or changing session directory is normal during startup.
+    }
+  }
+  return sessions;
+}
+
 // ── normalizeHookEvent: the single Claude-specific normalization boundary ──
 //
 // All raw Claude hook payload fields (tool_name, tool_input, agent_type, etc.) are
@@ -299,6 +322,7 @@ export const claudeProvider: HookProvider = {
 
   getSessionDirs,
   getAllSessionRoots,
+  getGlobalSessions,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
 

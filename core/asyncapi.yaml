@@ -186,6 +186,9 @@ components:
           type: string
         isExternal:
           type: boolean
+        terminalAvailable:
+          type: boolean
+          description: Whether this agent, or its Lead, currently has an integrated terminal that can be focused.
         palette:
           type: integer
           description: Server-assigned character palette index.
@@ -267,6 +270,11 @@ components:
         externalAgents:
           type: object
           description: Map of agent ID (string) to external flag.
+          additionalProperties:
+            type: boolean
+        terminalAvailability:
+          type: object
+          description: Map of agent ID (string) to integrated-terminal availability.
           additionalProperties:
             type: boolean
         labels:
@@ -808,8 +816,8 @@ components:
 
     FocusAgent:
       description: |
-        Reveal an agent's conversation or terminal. In VS Code, omitting target
-        prefers the companion extension chat and falls back to the terminal.
+        Reveal a specific agent surface. Omitting target is a no-op; selecting
+        a character in the office never changes the active VS Code surface.
         `editorTab` moves the agent's integrated terminal (the live Claude/
         Cursor/Codex CLI, not a read-only rendering) into an editor-area tab --
         VS Code only.

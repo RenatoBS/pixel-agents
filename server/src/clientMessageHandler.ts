@@ -146,6 +146,11 @@ export function handleClientMessage(
           }
         }
         adapter?.saveSeats(seats);
+        // Keep the agent record in sync with the separate seat map. A later
+        // reconnect restores agents first and uses this record to render the
+        // initial agentCreated event, so omitting this write used to let that
+        // event replace a selected appearance with the default palette.
+        store.persist();
       }
       break;
 
@@ -330,6 +335,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   const externalAgents: Record<number, boolean> = {};
   const providerIds: Record<number, string> = {};
   const labels: Record<number, string> = {};
+  const terminalAvailability: Record<number, boolean> = {};
   const persistedSeats = adapter?.loadSeats() ?? {};
   const agentMeta: Record<number, { palette?: number; hueShift?: number; seatId?: string }> = {};
   for (const [id, agent] of store) {
@@ -346,6 +352,8 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     if (agent.label) {
       labels[id] = agent.label;
     }
+    // The standalone adapter has no integrated VS Code terminals.
+    terminalAvailability[id] = false;
     const persisted = persistedSeats[String(id)];
     agentMeta[id] = {
       palette: agent.palette,
@@ -361,6 +369,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     externalAgents,
     providerIds,
     labels,
+    terminalAvailability,
   });
 
   // 7. Layout last (see step 3): flushes the webview's buffered existingAgents

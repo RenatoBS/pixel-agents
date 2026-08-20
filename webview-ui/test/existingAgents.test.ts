@@ -41,13 +41,25 @@ interface AddAgentCall {
  *  tests inject closures instead of constructing a real OfficeState. */
 function fakeOffice(
   existing: number[] = [],
-): ExistingAgentsOffice & { calls: AddAgentCall[]; headless: number[] } {
+): ExistingAgentsOffice & {
+  calls: AddAgentCall[];
+  headless: number[];
+  terminalAvailability: number[];
+  appearances: Array<[number, number, number]>;
+  labels: Array<[number, string | undefined]>;
+} {
   const ids = new Set(existing);
   const calls: AddAgentCall[] = [];
   const headless: number[] = [];
+  const terminalAvailability: number[] = [];
+  const appearances: Array<[number, number, number]> = [];
+  const labels: Array<[number, string | undefined]> = [];
   return {
     calls,
     headless,
+    terminalAvailability,
+    appearances,
+    labels,
     characters: { has: (id: number) => ids.has(id) },
     addAgent: (
       id,
@@ -65,8 +77,14 @@ function fakeOffice(
     setHeadless: (id, isHeadless) => {
       if (isHeadless) headless.push(id);
     },
-    setAgentLabel: () => {
-      /* recorded via pending / not needed for add-call assertions */
+    setTerminalAvailable: (id, available) => {
+      if (available) terminalAvailability.push(id);
+    },
+    setAgentLabel: (id, label) => {
+      labels.push([id, label]);
+    },
+    setCharacterAppearance: (id, palette, hueShift) => {
+      appearances.push([id, palette, hueShift]);
     },
   };
 }
@@ -138,6 +156,27 @@ test('layout ready: skips an agent that already exists and reports nothing added
   assert.equal(addedDirectly, false);
   assert.equal(os.calls.length, 0);
   assert.equal(pending.length, 0);
+});
+
+test('layout ready: reconciles persisted name and appearance onto an existing character', () => {
+  const os = fakeOffice([5]);
+  const pending: PendingAgent[] = [];
+
+  const addedDirectly = reconcileExistingAgents(
+    os,
+    [5],
+    { 5: { palette: 4, hueShift: 120, seatId: 'seat-a' } },
+    {},
+    true,
+    pending,
+    {},
+    {},
+    { 5: 'Ada' },
+  );
+
+  assert.equal(addedDirectly, false);
+  assert.deepEqual(os.appearances, [[5, 4, 120]]);
+  assert.deepEqual(os.labels, [[5, 'Ada']]);
 });
 
 test('layout ready: a mixed roster adds only the missing agent', () => {
@@ -221,6 +260,27 @@ test('layout ready: applies the user-assigned label after adding the character',
   reconcileExistingAgents(os, [5], {}, {}, true, pending, {}, {}, { 5: 'Ada' });
 
   assert.deepEqual(labels, [[5, 'Ada']]);
+});
+
+test('layout ready: restores the host-reported terminal capability', () => {
+  const os = fakeOffice();
+  const pending: PendingAgent[] = [];
+
+  reconcileExistingAgents(os, [5], {}, {}, true, pending, {}, {}, {}, { 5: true });
+
+  assert.deepEqual(os.terminalAvailability, [5]);
+});
+
+test('layout not ready: terminal capability rides along on buffered agents', () => {
+  const os = fakeOffice();
+  const pending: PendingAgent[] = [];
+
+  reconcileExistingAgents(os, [5], {}, {}, false, pending, {}, {}, {}, { 5: true });
+
+  assert.deepEqual(
+    pending.map((p) => [p.id, p.terminalAvailable]),
+    [[5, true]],
+  );
 });
 
 // ── missing metadata is tolerated (undefined seat fields) ───────

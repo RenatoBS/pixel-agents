@@ -38,6 +38,18 @@ export const bundledProviders: ReadonlyMap<string, HookProvider> = new Map([
   [codexProvider.id, codexProvider],
 ]);
 
+/**
+ * Recover the provider for persistence records written before providerId was
+ * included in AgentStateStore.persist(). Those records otherwise fall through
+ * to the legacy Claude default on the next restore.
+ */
+export function inferProviderIdFromTranscriptPath(transcriptPath: string): string | undefined {
+  const normalized = transcriptPath.replaceAll('\\', '/').toLowerCase();
+  if (normalized.includes('/.codex/sessions/')) return codexProvider.id;
+  if (normalized.includes('/.cursor/projects/')) return cursorProvider.id;
+  return undefined;
+}
+
 /** Copy-hook-script function for each bundled provider, keyed by id -- same
  *  order/keys as bundledProviders. */
 const copyHookScripts: ReadonlyMap<string, (root: string) => boolean> = new Map([

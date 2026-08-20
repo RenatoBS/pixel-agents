@@ -111,8 +111,32 @@ describe('AgentRuntime -- restore preserves palette/hueShift', () => {
     expect(agent?.hueShift).toBe(90);
   });
 
-  it('persist() writes palette/hueShift onto the record that restoreExternalAgents copies back', () => {
-    // Phase 1: persist an agent with palette/hueShift and capture the
+  it('infers Codex for legacy records that were persisted without providerId', () => {
+    const codexDir = path.join(tmpDir, '.codex', 'sessions', '2026', '08', '19');
+    fs.mkdirSync(codexDir, { recursive: true });
+    const codexTranscript = path.join(codexDir, 'rollout-legacy.jsonl');
+    fs.writeFileSync(codexTranscript, '');
+    const persisted: PersistedAgent[] = [
+      {
+        id: 8,
+        sessionId: 'codex-legacy',
+        terminalName: '',
+        isExternal: true,
+        jsonlFile: codexTranscript,
+        projectDir: tmpDir,
+      },
+    ];
+    const store = new AgentStateStore();
+    store.setAdapter(createMockAdapter(persisted));
+    runtime = new AgentRuntime(store, new Map([[claudeProvider.id, claudeProvider]]));
+
+    runtime.restoreExternalAgents();
+
+    expect(store.get(8)?.providerId).toBe('codex');
+  });
+
+  it('persist() retains the provider and visual identity across a runtime restart', () => {
+    // Phase 1: persist an agent with a non-default provider and visual identity, then capture the
     // record the adapter received.
     const storeA = new AgentStateStore();
     const adapterA = createMockAdapter();
@@ -125,6 +149,7 @@ describe('AgentRuntime -- restore preserves palette/hueShift', () => {
         sessionId: 'sess-rt',
         jsonlFile: jsonlPath,
         projectDir: tmpDir,
+        providerId: 'codex',
         palette: 5,
         hueShift: 270,
       }),
@@ -139,6 +164,7 @@ describe('AgentRuntime -- restore preserves palette/hueShift', () => {
     const persisted = adapterA.saved[0];
     expect(persisted[0].palette).toBe(5);
     expect(persisted[0].hueShift).toBe(270);
+    expect(persisted[0].providerId).toBe('codex');
 
     runtime.dispose();
     runtime = undefined;
@@ -154,6 +180,7 @@ describe('AgentRuntime -- restore preserves palette/hueShift', () => {
     expect(restored).toBeDefined();
     expect(restored?.palette).toBe(5);
     expect(restored?.hueShift).toBe(270);
+    expect(restored?.providerId).toBe('codex');
   });
 
   it('assigns a fresh palette when the persisted record has no palette', () => {

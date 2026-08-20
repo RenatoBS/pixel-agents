@@ -16,8 +16,13 @@ import {
 import { loadLayout } from '../../server/src/layoutPersistence.js';
 import { assignPaletteIfNeeded } from '../../server/src/paletteAssigner.js';
 import { CLAUDE_TERMINAL_NAME_PREFIX } from '../../server/src/providers/hook/claude/constants.js';
-import { bundledProviders, claudeProvider } from '../../server/src/providers/index.js';
+import {
+  bundledProviders,
+  claudeProvider,
+  inferProviderIdFromTranscriptPath,
+} from '../../server/src/providers/index.js';
 import { cancelPermissionTimer, cancelWaitingTimer } from '../../server/src/timerManager.js';
+import { readTranscriptWorkingDirectory } from '../../server/src/transcriptWorkingDirectory.js';
 import type { AgentState, PersistedAgent } from '../../server/src/types.js';
 
 /** Default provider id used when a caller doesn't specify one (e.g. auto-spawn,
@@ -121,6 +126,7 @@ export async function launchNewTerminal(
     sessionId,
     terminalRef: terminal,
     isExternal: false,
+    workingDirectory: cwd,
     projectDir,
     jsonlFile: expectedFile,
     fileOffset: 0,
@@ -176,6 +182,9 @@ export async function launchNewTerminal(
     waitingTimers,
     permissionTimers,
     persistAgents,
+    undefined,
+    undefined,
+    providerId,
   );
 
   // Cursor/Codex: skip JSONL polling entirely here -- we don't know the filename
@@ -327,6 +336,7 @@ export function persistAgents(agents: AgentStateStore, adapter: StateAdapter): v
       terminalName: agent.terminalRef?.name ?? '',
       isExternal: agent.isExternal || undefined,
       jsonlFile: agent.jsonlFile,
+      workingDirectory: agent.workingDirectory,
       projectDir: agent.projectDir,
       folderName: agent.folderName,
       providerId: agent.providerId,
@@ -361,6 +371,8 @@ export function restoreAgents(
   if (persisted.length === 0) return;
 
   const liveTerminals = vscode.window.terminals;
+  const workspaceFolders = vscode.workspace.workspaceFolders ?? [];
+  const isMultiRoot = workspaceFolders.length > 1;
   let maxId = 0;
   let maxIdx = 0;
   let restoredProjectDir: string | null = null;
@@ -401,11 +413,27 @@ export function restoreAgents(
       if (!terminal) continue;
     }
 
+    const providerId =
+      p.providerId ?? inferProviderIdFromTranscriptPath(p.jsonlFile) ?? DEFAULT_PROVIDER_ID;
+    const workingDirectory = p.workingDirectory ?? readTranscriptWorkingDirectory(p.jsonlFile);
+    const owningFolder = workingDirectory
+      ? workspaceFolders
+          .filter(
+            (folder) =>
+              workingDirectory === folder.uri.fsPath ||
+              workingDirectory.startsWith(folder.uri.fsPath + path.sep),
+          )
+          .sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0]
+      : undefined;
+    const folderName = workingDirectory
+      ? (isMultiRoot ? owningFolder?.name : undefined) ?? path.basename(workingDirectory)
+      : p.folderName;
     const agent: AgentState = {
       id: p.id,
       sessionId: p.sessionId || path.basename(p.jsonlFile, '.jsonl'),
       terminalRef: terminal,
       isExternal,
+      workingDirectory,
       projectDir: p.projectDir,
       jsonlFile: p.jsonlFile,
       fileOffset: 0,
@@ -424,12 +452,15 @@ export function restoreAgents(
       lastDataAt: 0,
       linesProcessed: 0,
       seenUnknownRecordTypes: new Set(),
-      folderName: p.folderName,
+      folderName,
       label: p.label,
       hookDelivered: false,
       contextTokens: 0,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
-      providerId: p.providerId ?? DEFAULT_PROVIDER_ID,
+      providerId,
+      // Codex creates session ids itself. After VS Code restores a terminal by
+      // name, that shell is not proof it is still attached to this session.
+      needsTerminalResume: !isExternal && providerId === 'codex',
       // Reflects reality directly rather than guessing from providerId: an agent
       // with no transcript file to restore has no JSONL tailing regardless of CLI.
       hooksOnly: p.jsonlFile ? undefined : true,
@@ -583,15 +614,25 @@ export function sendExistingAgents(
   }
   agentIds.sort((a, b) => a - b);
 
-  // Include persisted palette/seatId from separate key
-  const agentMeta = adapter.loadSeats();
+  // Seats are the canonical placement record. Palette/hue are duplicated in
+  // AgentState so the initial agentCreated event is also accurate; merge the
+  // two here to restore older state files that only have one of the records.
+  const savedSeats = adapter.loadSeats();
+  const agentMeta: Record<number, { palette?: number; hueShift?: number; seatId?: string }> = {};
 
   // Include folderName, isExternal, and providerId per agent
   const folderNames: Record<number, string> = {};
   const externalAgents: Record<number, boolean> = {};
   const providerIds: Record<number, string> = {};
   const labels: Record<number, string> = {};
+  const terminalAvailability: Record<number, boolean> = {};
   for (const [id, agent] of agents) {
+    const saved = savedSeats[id];
+    agentMeta[id] = {
+      palette: saved?.palette ?? agent.palette,
+      hueShift: saved?.hueShift ?? agent.hueShift,
+      seatId: saved?.seatId,
+    };
     if (agent.folderName) {
       folderNames[id] = agent.folderName;
     }
@@ -604,6 +645,9 @@ export function sendExistingAgents(
     if (agent.label) {
       labels[id] = agent.label;
     }
+    terminalAvailability[id] =
+      !!agent.terminalRef ||
+      (agent.leadAgentId !== undefined && !!agents.get(agent.leadAgentId)?.terminalRef);
   }
   console.log(
     `[Pixel Agents] sendExistingAgents: agents=${JSON.stringify(agentIds)}, meta=${JSON.stringify(agentMeta)}`,
@@ -617,6 +661,7 @@ export function sendExistingAgents(
     externalAgents,
     providerIds,
     labels,
+    terminalAvailability,
   });
   // Note: sendCurrentAgentStatuses is called separately AFTER layoutLoaded
   // so that agentStatus/agentToolStart messages arrive after characters are created.

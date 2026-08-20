@@ -77,6 +77,7 @@ export interface AgentCreated {
   id: number;
   folderName?: string;
   isExternal?: boolean;
+  terminalAvailable?: boolean;
   palette?: number;
   hueShift?: number;
   providerId?: string;
@@ -100,6 +101,7 @@ export interface ExistingAgents {
   folderNames: Record<string, string>;
   providerIds: Record<string, string>;
   externalAgents: Record<string, boolean>;
+  terminalAvailability?: Record<string, boolean>;
   labels?: Record<string, string>;
 }
 

@@ -18,6 +18,8 @@ export interface PersistedAgent {
   terminalName: string;
   isExternal?: boolean;
   jsonlFile: string;
+  /** Actual directory where the agent operates, distinct from transcript storage. */
+  workingDirectory?: string;
   projectDir: string;
   folderName?: string;
   /** Provider that created this agent (defaults to 'claude' for legacy entries) */

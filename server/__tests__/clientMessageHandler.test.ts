@@ -322,6 +322,11 @@ describe('clientMessageHandler: saveAgentSeats palette sync', () => {
     expect(store.get(1)?.hueShift).toBe(120);
     expect(store.get(2)?.palette).toBe(2);
     expect(store.get(2)?.hueShift).toBe(60);
+    expect(store.getAdapter()!.loadAgents()[0]).toMatchObject({
+      id: 1,
+      palette: 4,
+      hueShift: 120,
+    });
   });
 
   it('drops an out-of-range palette and keeps the existing value', () => {

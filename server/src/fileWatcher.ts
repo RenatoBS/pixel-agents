@@ -49,6 +49,7 @@ import { pathsMatch } from './pathKey.js';
 import type { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer, clearAgentActivity } from './timerManager.js';
 import { getHookProvider, processTranscriptLine } from './transcriptParser.js';
+import { readTranscriptWorkingDirectory } from './transcriptWorkingDirectory.js';
 import type { AgentState } from './types.js';
 
 /** Dismissal tracker instance. Set once at startup via setDismissalTracker().
@@ -253,6 +254,18 @@ export function readNewLines(
 
 // Track all project directories to scan (supports multi-root workspaces)
 const trackedProjectDirs = new Set<string>();
+/** Provider that owns each tracked directory. A date-partitioned Codex
+ * directory and a flat Claude directory need different transcript semantics. */
+const trackedProjectDirProviderIds = new Map<string, string>();
+
+function providerIdForTrackedProjectDir(dir: string): string | undefined {
+  const exact = trackedProjectDirProviderIds.get(dir);
+  if (exact) return exact;
+  for (const [tracked, providerId] of trackedProjectDirProviderIds) {
+    if (pathsMatch(tracked, dir)) return providerId;
+  }
+  return undefined;
+}
 
 /** Check if a project dir is tracked by the workspace scanner. */
 export function isTrackedProjectDir(dir: string): boolean {
@@ -284,6 +297,7 @@ export function ensureProjectScan(
   persistAgents: () => void,
   _onAgentCreated?: (agent: AgentState) => void,
   hooksEnabledRef?: { current: boolean },
+  providerId?: string,
 ): void {
   // Set deps for per-agent /clear detection (only on first call)
   if (!clearDetectionDeps) {
@@ -299,29 +313,34 @@ export function ensureProjectScan(
     };
   }
 
-  // Always seed this directory's files (supports multi-root workspaces).
-  try {
-    const files = fs
-      .readdirSync(projectDir)
-      .filter((f) => f.endsWith('.jsonl'))
-      .map((f) => path.join(projectDir, f));
-    for (const f of files) {
-      // Seed all files and track mtime. External scanner detects --resume
-      // by comparing current mtime to seeded mtime (changed = new writes).
-      knownJsonlFiles.add(f);
-      try {
-        const stat = fs.statSync(f);
-        dismissalTracker!.seedMtime(f, stat.mtimeMs);
-      } catch {
-        /* ignore */
+  // Seed only workspace-scoped directories. Codex returns a date directory
+  // containing every workspace's sessions; seeding it would mark all those
+  // sessions "known" before Watch All Sessions can discover them.
+  if (getFileWatcherHookProvider(providerId)?.sessionDirsAreWorkspaceScoped !== false) {
+    try {
+      const files = fs
+        .readdirSync(projectDir)
+        .filter((f) => f.endsWith('.jsonl'))
+        .map((f) => path.join(projectDir, f));
+      for (const f of files) {
+        // Seed all files and track mtime. External scanner detects --resume
+        // by comparing current mtime to seeded mtime (changed = new writes).
+        knownJsonlFiles.add(f);
+        try {
+          const stat = fs.statSync(f);
+          dismissalTracker!.seedMtime(f, stat.mtimeMs);
+        } catch {
+          /* ignore */
+        }
       }
+    } catch {
+      /* dir may not exist yet */
     }
-  } catch {
-    /* dir may not exist yet */
   }
 
   // Register for periodic scanning
   trackedProjectDirs.add(projectDir);
+  if (providerId) trackedProjectDirProviderIds.set(projectDir, providerId);
 
   // Start the shared timer only once
   if (projectScanTimerRef.current) return;
@@ -361,6 +380,8 @@ export function ensureProjectScan(
         waitingTimers,
         permissionTimers,
         persistAgents,
+        undefined,
+        providerIdForTrackedProjectDir(dir),
       );
     }
   }, PROJECT_SCAN_INTERVAL_MS);
@@ -379,6 +400,7 @@ export function scanForNewJsonlFiles(
 
   persistAgents: () => void,
   onAgentCreated?: (agent: AgentState) => void,
+  providerId?: string,
 ): void {
   let files: string[];
   try {
@@ -399,11 +421,12 @@ export function scanForNewJsonlFiles(
     // Non-adopted files stay OUT of knownJsonlFiles so the per-agent /clear
     // check can find them when the idle check passes (up to 5s later).
 
-    // Try to adopt the focused terminal (only if it's a Claude-named terminal).
+    // Try to adopt the focused terminal when its name belongs to the provider
+    // that owns this transcript directory.
     // Cast to vscode.Terminal because the adapter returns the real object at runtime;
     // the TerminalHandle type is the minimal interface for the adapter contract.
     const activeTerminal = terminalAdapter?.activeTerminal() as vscode.Terminal | undefined;
-    const defaultProvider = getFileWatcherHookProvider();
+    const defaultProvider = getFileWatcherHookProvider(providerId);
     if (
       activeTerminal &&
       defaultProvider?.terminalNamePrefix &&
@@ -430,6 +453,8 @@ export function scanForNewJsonlFiles(
           waitingTimers,
           permissionTimers,
           persistAgents,
+          onAgentCreated,
+          providerId,
         );
       } else {
         // Active terminal is owned -- scan for untracked Claude-named terminals.
@@ -463,6 +488,7 @@ export function scanForNewJsonlFiles(
               permissionTimers,
               persistAgents,
               onAgentCreated,
+              providerId,
             );
             break;
           }
@@ -495,6 +521,7 @@ function adoptTerminalForFile(
 
   persistAgents: () => void,
   onAgentCreated?: (agent: AgentState) => void,
+  providerId?: string,
 ): void {
   const id = nextAgentIdRef.current++;
   const sessionId = path.basename(jsonlFile, '.jsonl');
@@ -530,6 +557,7 @@ function adoptTerminalForFile(
     hookDelivered: false,
     contextTokens: 0,
     maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+    providerId,
   };
 
   assignPaletteIfNeeded(agent, agents);
@@ -572,15 +600,8 @@ let teamProvider: TeamProvider | null = null;
  *  global discovery, etc.). Set once at startup via setHookProviders(). */
 let hookProviders: ReadonlyMap<string, HookProvider> = new Map();
 
-/** Resolve a provider by id, falling back to the first-registered provider (Claude).
- *  NOTE: the heuristic-mode scanners below (scanForNewJsonlFiles's terminal-name
- *  matching, scanGlobalProjectDirs's root traversal) only support the single
- *  default provider's shape today -- Cursor/Codex's session layouts don't fit
- *  the "one flat dir of transcripts per workspace" model these scanners assume,
- *  and hooks (which ARE fully multi-provider, see hookEventHandler.ts) are on by
- *  default and are the primary path for every bundled provider, so this is a
- *  deliberate scope cut rather than an oversight. Agent-scoped call sites (e.g.
- *  liveSpawnToolIds) resolve correctly via the agent's own providerId. */
+/** Resolve a provider by id, falling back to the first-registered provider for
+ *  legacy scanner call sites that have no provider identity. */
 function getFileWatcherHookProvider(providerId?: string): HookProvider | undefined {
   if (providerId) {
     const p = hookProviders.get(providerId);
@@ -715,6 +736,8 @@ export function scanForTeammateFiles(
       existingTeammate.linesProcessed = 0;
       existingTeammate.isWaiting = false;
       existingTeammate.teamUsesTmux = parentAgent?.teamUsesTmux;
+      existingTeammate.providerId ??= parentAgent?.providerId;
+      existingTeammate.workingDirectory ??= parentAgent?.workingDirectory;
       if (ownSessionId && existingTeammate.sessionId !== ownSessionId) {
         existingTeammate.sessionId = ownSessionId;
         teammateRegisterCallback?.(ownSessionId, existingTeammate.id);
@@ -740,6 +763,7 @@ export function scanForTeammateFiles(
       sessionId: ownSessionId ?? sessionId,
       terminalRef: undefined,
       isExternal: true,
+      workingDirectory: parentAgent?.workingDirectory,
       projectDir,
       jsonlFile: file,
       fileOffset: 0,
@@ -762,6 +786,9 @@ export function scanForTeammateFiles(
       seenUnknownRecordTypes: new Set(),
       contextTokens: 0,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+      // A teammate is part of its Lead's CLI session, so it must retain the
+      // Lead's provider identity instead of falling back to Claude in the UI.
+      providerId: parentAgent?.providerId,
       // Agent Teams fields
       agentName: teammateName,
       leadAgentId: parentAgentId,
@@ -901,6 +928,7 @@ export function scanForBackgroundAgentFiles(
       sessionId: lead.sessionId,
       terminalRef: undefined,
       isExternal: true,
+      workingDirectory: lead.workingDirectory,
       projectDir: lead.projectDir,
       jsonlFile: entry.jsonlPath,
       fileOffset: 0,
@@ -920,6 +948,8 @@ export function scanForBackgroundAgentFiles(
       seenUnknownRecordTypes: new Set(),
       contextTokens: 0,
       maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+      // Background teammates share their Lead's session/provider identity.
+      providerId: lead.providerId,
       // Teammate-like linkage, but NO teamName: config polling must not touch these.
       agentName: entry.name,
       leadAgentId: leadId,
@@ -1108,6 +1138,10 @@ export function adoptExternalSessionFromHook(
     if (placeholder) {
       placeholder.sessionId = sessionId;
       placeholder.providerId = providerId;
+      placeholder.workingDirectory ??= cwd;
+      placeholder.folderName =
+        folderNameResolver?.({ cwd, projectDir: transcriptPath ? path.dirname(transcriptPath) : undefined }) ??
+        (cwd ? path.basename(cwd) : placeholder.folderName);
       placeholder.hookDelivered = true;
       if (transcriptPath && !placeholder.jsonlFile) {
         knownJsonlFiles.add(transcriptPath);
@@ -1151,7 +1185,7 @@ export function adoptExternalSessionFromHook(
     const projectDir = path.dirname(transcriptPath);
     const folderName =
       folderNameResolver?.({ cwd, projectDir }) ??
-      folderNameFromProjectDir(path.basename(projectDir));
+      folderNameFromProjectDir(path.basename(cwd || projectDir));
 
     adoptExternalSession(
       transcriptPath,
@@ -1164,6 +1198,8 @@ export function adoptExternalSessionFromHook(
       permissionTimers,
       persistAgents,
       folderName,
+      providerId,
+      cwd,
     );
 
     const adoptedAgent = [...agents.values()].find((a) => pathsMatch(a.jsonlFile, transcriptPath));
@@ -1189,6 +1225,7 @@ export function adoptExternalSessionFromHook(
       sessionId,
       terminalRef: undefined,
       isExternal: true,
+      workingDirectory: cwd,
       projectDir: cwd,
       jsonlFile: '',
       fileOffset: 0,
@@ -1236,6 +1273,8 @@ function adoptExternalSession(
 
   persistAgents: () => void,
   folderName?: string,
+  providerId?: string,
+  workingDirectory?: string,
 ): void {
   const id = nextAgentIdRef.current++;
   // Decide whether to replay the existing file content or skip to its end.
@@ -1272,6 +1311,7 @@ function adoptExternalSession(
     sessionId: path.basename(jsonlFile, '.jsonl'),
     terminalRef: undefined,
     isExternal: true,
+    workingDirectory,
     projectDir,
     jsonlFile,
     fileOffset,
@@ -1292,6 +1332,7 @@ function adoptExternalSession(
     folderName,
     contextTokens: 0,
     maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+    providerId,
   };
 
   assignPaletteIfNeeded(agent, agents);
@@ -1332,11 +1373,15 @@ export function startExternalSessionScanning(
   watchAllSessionsRef?: { current: boolean },
   hooksEnabledRef?: { current: boolean },
 ): ReturnType<typeof setInterval> {
-  return setInterval(() => {
+  const scan = (): void => {
     // Scan all tracked project dirs in both hooks and heuristic modes. Hooks are
     // a fast path for producers that emit hook events; polling remains the
     // discovery path for workspace JSONL sessions created without hooks.
     for (const dir of trackedProjectDirs) {
+      const providerId = providerIdForTrackedProjectDir(dir);
+      if (getFileWatcherHookProvider(providerId)?.sessionDirsAreWorkspaceScoped === false) {
+        continue;
+      }
       scanExternalDir(
         dir,
         knownJsonlFiles,
@@ -1348,6 +1393,7 @@ export function startExternalSessionScanning(
         permissionTimers,
         persistAgents,
         hooksEnabledRef,
+        providerId,
       );
     }
     // If "Watch All Sessions" is ON, also scan all global project dirs
@@ -1363,7 +1409,12 @@ export function startExternalSessionScanning(
         persistAgents,
       );
     }
-  }, EXTERNAL_SCAN_INTERVAL_MS);
+  };
+
+  // Populate the office immediately after a reload; waiting for the first
+  // three-second interval left Watch All Sessions visibly empty on startup.
+  scan();
+  return setInterval(scan, EXTERNAL_SCAN_INTERVAL_MS);
 }
 
 /** Scan a single project dir for external sessions. */
@@ -1381,6 +1432,8 @@ export function scanExternalDir(
   /** True when hooks are delivering. Only then does the hook-driven fast-attach
    *  own teammate sessions; with hooks off this scan IS their discovery path. */
   hooksEnabledRef?: { current: boolean },
+  /** Provider that owns this directory's transcript format. */
+  providerId?: string,
 ): void {
   let files: string[];
   try {
@@ -1530,6 +1583,8 @@ export function scanExternalDir(
       waitingTimers,
       permissionTimers,
       persistAgents,
+      undefined,
+      providerId,
     );
   }
 }
@@ -1540,9 +1595,33 @@ function folderNameFromProjectDir(dirName: string): string {
   return parts[parts.length - 1] || dirName;
 }
 
-/** Scan every session root the active provider exposes for active sessions
- *  (global discovery — powers the "Watch All Sessions" toggle). */
-function scanGlobalProjectDirs(
+/** Legacy one-level global scan for third-party providers that have not yet
+ * supplied their own session enumerator. */
+function legacyGlobalSessions(
+  provider: HookProvider,
+): Array<{ transcriptPath: string; projectDir: string }> {
+  const sessions: Array<{ transcriptPath: string; projectDir: string }> = [];
+  for (const root of provider.getAllSessionRoots?.() ?? []) {
+    try {
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const projectDir = path.join(root, entry.name);
+        for (const file of fs.readdirSync(projectDir)) {
+          if (file.endsWith('.jsonl'))
+            sessions.push({ transcriptPath: path.join(projectDir, file), projectDir });
+        }
+      }
+    } catch {
+      // Root missing or changing while a CLI starts: retry next scan.
+    }
+  }
+  return sessions;
+}
+
+/** Scan every bundled provider for active sessions (global discovery — powers
+ *  the "Watch All Sessions" toggle). Each provider owns its storage traversal,
+ *  so nested Cursor and date-partitioned Codex transcripts are discoverable. */
+export function scanGlobalProjectDirs(
   knownJsonlFiles: Set<string>,
   nextAgentIdRef: { current: number },
   agents: AgentStateStore,
@@ -1553,37 +1632,14 @@ function scanGlobalProjectDirs(
 
   persistAgents: () => void,
 ): void {
-  const roots = getFileWatcherHookProvider()?.getAllSessionRoots?.() ?? [];
-  if (roots.length === 0) return;
-
-  const projectDirs: string[] = [];
-  for (const root of roots) {
-    try {
-      const entries = fs.readdirSync(root, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isDirectory()) projectDirs.push(path.join(root, entry.name));
-      }
-    } catch {
-      // root missing / unreadable -> skip
-    }
-  }
-
   const now = Date.now();
-  for (const dirPath of projectDirs) {
-    // Skip directories already tracked by workspace scanning
-    if (isTrackedProjectDir(dirPath)) continue;
-
-    let files: string[];
-    try {
-      files = fs
-        .readdirSync(dirPath)
-        .filter((f) => f.endsWith('.jsonl'))
-        .map((f) => path.join(dirPath, f));
-    } catch {
-      continue;
-    }
-
-    for (const file of files) {
+  for (const provider of hookProviders.values()) {
+    const sessions = provider.getGlobalSessions?.() ?? legacyGlobalSessions(provider);
+    for (const { transcriptPath: file, projectDir } of sessions) {
+      // Skip directories already tracked by workspace scanning
+      if (provider.sessionDirsAreWorkspaceScoped !== false && isTrackedProjectDir(projectDir)) {
+        continue;
+      }
       if (knownJsonlFiles.has(file)) continue;
       let tracked = false;
       for (const agent of agents.values()) {
@@ -1602,16 +1658,17 @@ function scanGlobalProjectDirs(
         continue;
       }
 
+      const workingDirectory = readTranscriptWorkingDirectory(file);
       const folderName =
-        folderNameResolver?.({ projectDir: dirPath }) ??
-        folderNameFromProjectDir(path.basename(dirPath));
+        folderNameResolver?.({ cwd: workingDirectory, projectDir }) ??
+        folderNameFromProjectDir(path.basename(workingDirectory ?? projectDir));
       knownJsonlFiles.add(file);
       console.log(
         `[Pixel Agents] Watcher: detected global session ${path.basename(file)} (${folderName})`,
       );
       adoptExternalSession(
         file,
-        dirPath,
+        projectDir,
         nextAgentIdRef,
         agents,
         fileWatchers,
@@ -1620,6 +1677,8 @@ function scanGlobalProjectDirs(
         permissionTimers,
         persistAgents,
         folderName,
+        provider.id,
+        workingDirectory,
       );
     }
   }

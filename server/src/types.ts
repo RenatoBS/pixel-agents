@@ -7,6 +7,9 @@ export interface AgentState {
   terminalRef?: vscode.Terminal;
   /** Whether this agent was detected from an external source (VS Code extension panel, etc.) */
   isExternal: boolean;
+  /** Actual directory where the agent operates. Distinct from projectDir,
+   *  which is the provider-owned transcript storage directory. */
+  workingDirectory?: string;
   projectDir: string;
   jsonlFile: string;
   fileOffset: number;
@@ -34,6 +37,9 @@ export interface AgentState {
   hooksOnly?: boolean;
   /** Provider that created this agent (defaults to 'claude') */
   providerId?: string;
+  /** A restored terminal needs its provider's resume command before it can be
+   *  trusted to represent this agent's session. Transient: never persisted. */
+  needsTerminalResume?: boolean;
   /** User-assigned display name shown above the character. Distinct from
    *  agentName, which is the teammate role name. */
   label?: string;
@@ -101,6 +107,9 @@ export interface PersistedAgent {
   /** Whether this agent was detected from an external source */
   isExternal?: boolean;
   jsonlFile: string;
+  /** Actual directory where the agent operates, when transcript metadata
+   *  exposes it. */
+  workingDirectory?: string;
   projectDir: string;
   /** Workspace folder name (only set for multi-root workspaces) */
   folderName?: string;

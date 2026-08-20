@@ -54,15 +54,11 @@ function getOfficeState(): OfficeState {
   return officeStateRef.current;
 }
 
-function sendFocusAgent(agentId: number, target?: 'terminal' | 'conversation' | 'editorTab'): void {
+function sendFocusAgent(agentId: number, target: 'terminal' | 'conversation' | 'editorTab'): void {
   const os = getOfficeState();
   const meta = os.subagentMeta.get(agentId);
   const focusId = meta ? meta.parentAgentId : agentId;
-  if (target) {
-    transport.send({ type: 'focusAgent', id: focusId, target });
-  } else {
-    transport.send({ type: 'focusAgent', id: focusId });
-  }
+  transport.send({ type: 'focusAgent', id: focusId, target });
 }
 
 function App() {
@@ -172,7 +168,10 @@ function App() {
   }, [ghostHeadlessAgents, setGhostHeadlessAgents]);
 
   const handleSelectAgent = useCallback((id: number) => {
-    sendFocusAgent(id);
+    const os = getOfficeState();
+    if (!os.characters.has(id)) return;
+    os.selectedAgentId = id;
+    os.cameraFollowId = id;
   }, []);
 
   // Mutate folder→Area mappings locally + send to server. Updates OfficeState in
@@ -298,10 +297,6 @@ function App() {
     getOfficeState().sendToSeat(id);
   }, []);
 
-  const handleClick = useCallback((agentId: number) => {
-    sendFocusAgent(agentId);
-  }, []);
-
   const handleOpenConversation = useCallback((agentId: number) => {
     sendFocusAgent(agentId, 'conversation');
   }, []);
@@ -421,7 +416,6 @@ function App() {
     <div ref={containerRef} className="w-full h-full relative overflow-hidden">
       <OfficeCanvas
         officeState={officeState}
-        onClick={handleClick}
         isEditMode={editor.isEditMode}
         editorState={editorState}
         onEditorTileAction={editor.handleEditorTileAction}

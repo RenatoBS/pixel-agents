@@ -125,6 +125,24 @@ function getAllSessionRoots(): string[] {
   return [sessionsRoot()];
 }
 
+function getGlobalSessions(): Array<{ transcriptPath: string; projectDir: string }> {
+  const sessions: Array<{ transcriptPath: string; projectDir: string }> = [];
+  // Active sessions must have been written today (or just before midnight), so
+  // scanning these two date directories avoids walking the entire Codex history
+  // every three seconds while Watch All Sessions is enabled.
+  for (const projectDir of getSessionDirs('')) {
+    try {
+      for (const file of fs.readdirSync(projectDir)) {
+        if (file.endsWith('.jsonl'))
+          sessions.push({ transcriptPath: path.join(projectDir, file), projectDir });
+      }
+    } catch {
+      // A date directory may not exist yet.
+    }
+  }
+  return sessions;
+}
+
 /** Codex's SessionStart hook doesn't ship transcript_path -- resolve it by searching
  *  today's/yesterday's date directory (getSessionDirs) for a filename ending in
  *  `-<sessionId>.jsonl`, since Codex partitions sessions by date rather than by
@@ -151,6 +169,14 @@ function buildLaunchCommand(
   // its own (see HookProvider.usesCallerAssignedSessionId = false on this provider).
   const args = opts?.bypassPermissions ? ['--dangerously-bypass-approvals-and-sandbox'] : [];
   return { command: 'codex', args, env: { PWD: cwd } };
+}
+
+/** Reopen an exact Codex conversation after VS Code restores the shell terminal. */
+function buildResumeCommand(
+  sessionId: string,
+  cwd: string,
+): { command: string; args: string[]; env?: Record<string, string> } {
+  return { command: 'codex', args: ['resume', sessionId], env: { PWD: cwd } };
 }
 
 // ── normalizeHookEvent ──
@@ -290,8 +316,11 @@ export const codexProvider: HookProvider = {
   // generates its own session id.
 
   getSessionDirs,
+  sessionDirsAreWorkspaceScoped: false,
   getAllSessionRoots,
+  getGlobalSessions,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
+  buildResumeCommand,
   resolveTranscriptPath,
 };

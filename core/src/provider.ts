@@ -121,11 +121,19 @@ export interface HookProvider {
 
   /** Session directories to scan. Undefined = no file fallback. */
   getSessionDirs?(workspacePath: string): string[];
+  /** Whether getSessionDirs() returns a directory exclusive to one workspace.
+   *  Codex partitions by date instead, so its directories must be handled by
+   *  Watch All Sessions rather than normal workspace-file scanning. */
+  readonly sessionDirsAreWorkspaceScoped?: boolean;
   /** Root directories containing every session this provider may have started
    *  (across all workspaces). Used by global session discovery / "Watch All
    *  Sessions". Each returned dir contains subdirs whose entries are session
    *  transcript files. Undefined = this provider doesn't support global scan. */
   getAllSessionRoots?(): string[];
+  /** Enumerate global transcripts for Watch All Sessions. Providers with a
+   *  nested or date-partitioned layout use this instead of exposing storage
+   *  assumptions to the shared runtime. */
+  getGlobalSessions?(): Array<{ transcriptPath: string; projectDir: string }>;
   /** Glob pattern for session files (e.g., '*.jsonl'). */
   readonly sessionFilePattern?: string;
   /** Parse one line of a transcript file into an AgentEvent. */
@@ -142,6 +150,17 @@ export interface HookProvider {
     sessionId: string,
     cwd: string,
     opts?: { bypassPermissions?: boolean },
+  ): {
+    command: string;
+    args: string[];
+    env?: Record<string, string>;
+  };
+  /** Build the command that opens an existing session in an integrated terminal.
+   *  Needed by CLIs such as Codex, which generate their own session IDs and
+   *  therefore cannot reliably be reattached by terminal name alone. */
+  buildResumeCommand?(
+    sessionId: string,
+    cwd: string,
   ): {
     command: string;
     args: string[];

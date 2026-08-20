@@ -238,6 +238,9 @@ export function useExtensionMessages(
             p.providerId,
           );
           if (p.isHeadless) os.setHeadless(p.id, true);
+          if (p.terminalAvailable !== undefined) {
+            os.setTerminalAvailable(p.id, p.terminalAvailable);
+          }
           if (p.label) os.setAgentLabel(p.id, p.label);
         }
         pendingAgents = [];
@@ -306,9 +309,15 @@ export function useExtensionMessages(
           if (isHeadlessAgent(msg.isExternal as boolean | undefined)) {
             os.setHeadless(id, true);
           }
+          if (typeof msg.terminalAvailable === 'boolean') {
+            os.setTerminalAvailable(id, msg.terminalAvailable);
+          }
           if (label) os.setAgentLabel(id, label);
         }
-        saveAgentSeats(os);
+        // During reload, agentCreated is delivered before existingAgents. Do
+        // not write the provisional character back over the persisted seat
+        // metadata; layoutLoaded will save once restoration has completed.
+        if (layoutReadyRef.current) saveAgentSeats(os);
       } else if (msg.type === 'agentClosed') {
         const id = msg.id as number;
         setAgents((prev) => prev.filter((a) => a !== id));
@@ -343,6 +352,7 @@ export function useExtensionMessages(
         const externalAgents = (msg.externalAgents || {}) as Record<number, boolean>;
         const providerIds = (msg.providerIds || {}) as Record<number, string>;
         const labels = (msg.labels || {}) as Record<number, string>;
+        const terminalAvailability = (msg.terminalAvailability || {}) as Record<number, boolean>;
         const headlessAgents: Record<number, boolean> = {};
         for (const id of incoming) {
           noteFolderName(folderNames[id]);
@@ -363,6 +373,7 @@ export function useExtensionMessages(
             headlessAgents,
             providerIds,
             labels,
+            terminalAvailability,
           )
         ) {
           saveAgentSeats(os);

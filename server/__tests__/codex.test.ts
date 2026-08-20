@@ -58,6 +58,17 @@ describe('codexProvider', () => {
     });
   });
 
+  describe('buildResumeCommand', () => {
+    it('opens the requested Codex session', () => {
+      const resume = codexProvider.buildResumeCommand?.('session-123', '/cwd');
+      expect(resume).toEqual({
+        command: 'codex',
+        args: ['resume', 'session-123'],
+        env: { PWD: '/cwd' },
+      });
+    });
+  });
+
   describe('normalizeHookEvent', () => {
     it('returns null when hook_event_name is missing', () => {
       expect(codexProvider.normalizeHookEvent({ session_id: 'x' })).toBeNull();
@@ -207,7 +218,9 @@ describe('codexProvider', () => {
 
   describe('resolveTranscriptPath', () => {
     it('returns undefined when no matching file exists on disk', () => {
-      expect(codexProvider.resolveTranscriptPath?.('nonexistent-session-id', '/cwd')).toBeUndefined();
+      expect(
+        codexProvider.resolveTranscriptPath?.('nonexistent-session-id', '/cwd'),
+      ).toBeUndefined();
     });
   });
 });

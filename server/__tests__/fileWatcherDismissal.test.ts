@@ -14,6 +14,7 @@ vi.mock('vscode', () => ({
   },
 }));
 
+import type { HookProvider } from '../../core/src/provider.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import {
   DISMISSED_COOLDOWN_MS,
@@ -26,7 +27,9 @@ import {
   ensureProjectScan,
   scanExternalDir,
   scanForNewJsonlFiles,
+  scanGlobalProjectDirs,
   setDismissalTracker,
+  setHookProviders,
   setTeamProvider,
   startExternalSessionScanning,
 } from '../src/fileWatcher.js';
@@ -101,6 +104,7 @@ describe('fileWatcher dismissal state', () => {
     } catch {
       /* ignore */
     }
+    setHookProviders(new Map());
   });
 
   // ── dismissedJsonlFiles: user-close cooldown ───────────────────────
@@ -521,6 +525,97 @@ describe('fileWatcher dismissal state', () => {
         expect(nextAgentIdRef.current).toBe(2);
       } finally {
         platformSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('Watch All Sessions', () => {
+    it("discovers each provider's native transcript layout and retains its provider id", () => {
+      const codexDir = path.join(tmpDir, 'codex', '2026', '08', '19');
+      const cursorDir = path.join(tmpDir, 'cursor', 'project', 'agent-transcripts', 'session-1');
+      fs.mkdirSync(codexDir, { recursive: true });
+      fs.mkdirSync(cursorDir, { recursive: true });
+      const codexTranscript = path.join(codexDir, 'rollout-codex.jsonl');
+      const cursorTranscript = path.join(cursorDir, 'session-1.jsonl');
+      const content = `${JSON.stringify({ type: 'assistant', message: { content: 'x'.repeat(4_000) } })}\n`;
+      fs.writeFileSync(
+        codexTranscript,
+        [
+          JSON.stringify({ type: 'session_meta', payload: { cwd: '/workspace/codex-project' } }),
+          content.trim(),
+        ].join('\n') + '\n',
+      );
+      fs.writeFileSync(cursorTranscript, content);
+
+      setHookProviders(
+        new Map([
+          [
+            'codex',
+            {
+              id: 'codex',
+              // Codex's date folder contains transcripts from every project.
+              // It is registered for scanning, but must remain eligible for
+              // Watch All Sessions discovery.
+              sessionDirsAreWorkspaceScoped: false,
+              getGlobalSessions: () => [{ transcriptPath: codexTranscript, projectDir: codexDir }],
+            } as unknown as HookProvider,
+          ],
+          [
+            'cursor',
+            {
+              id: 'cursor',
+              getGlobalSessions: () => [
+                { transcriptPath: cursorTranscript, projectDir: cursorDir },
+              ],
+            } as unknown as HookProvider,
+          ],
+        ]),
+      );
+
+      const projectScanTimerRef = { current: null as ReturnType<typeof setInterval> | null };
+      try {
+        // The Codex date folder is normally registered by the extension on
+        // startup. This used to seed every file and then make the global scan
+        // skip the directory, so reload lost all those characters.
+        ensureProjectScan(
+          codexDir,
+          knownJsonlFiles,
+          projectScanTimerRef,
+          { current: null },
+          nextAgentIdRef,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          () => {},
+          undefined,
+          { current: true },
+          'codex',
+        );
+
+        scanGlobalProjectDirs(
+          knownJsonlFiles,
+          nextAgentIdRef,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          () => {},
+        );
+
+        expect([...agents.values()].map((agent) => agent.providerId).sort()).toEqual([
+          'codex',
+          'cursor',
+        ]);
+        const codexAgent = [...agents.values()].find((agent) => agent.providerId === 'codex');
+        expect(codexAgent?.workingDirectory).toBe('/workspace/codex-project');
+        // A host may map the cwd to a user-facing WorkspaceFolder.name; in
+        // either case it must not fall back to Codex's date-storage directory.
+        expect(codexAgent?.folderName).not.toBe('19');
+      } finally {
+        if (projectScanTimerRef.current) clearInterval(projectScanTimerRef.current);
       }
     });
   });

@@ -495,6 +495,7 @@ describe('background spawns (teams OFF) classified by sidecar name', () => {
 
   it('creates a teammate named from the sidecar name and badges the lead', () => {
     const jsonlPath = seedSidecar({ name: 'ghost-writer' });
+    lead.providerId = 'codex';
     spawnAndLaunch();
 
     const teammate = [...agents.values()].find((a) => a.leadAgentId === 1);
@@ -503,6 +504,7 @@ describe('background spawns (teams OFF) classified by sidecar name', () => {
     expect(teammate!.agentName).toBe('ghost-writer');
     expect(teammate!.spawnToolUseId).toBe(SPAWN_TOOL_ID);
     expect(teammate!.jsonlFile).toBe(jsonlPath);
+    expect(teammate!.providerId).toBe('codex');
     // Derived team: NO teamName (config polling must stay away), but the
     // spawner becomes a Lead.
     expect(teammate!.teamName).toBeUndefined();

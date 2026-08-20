@@ -38,6 +38,7 @@ import type { HookEvent } from './hookEventHandler.js';
 import { HookEventHandler } from './hookEventHandler.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
 import { PathSet, pathsMatch } from './pathKey.js';
+import { inferProviderIdFromTranscriptPath } from './providers/index.js';
 import { SessionRouter } from './sessionRouter.js';
 import { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer } from './timerManager.js';
@@ -47,6 +48,7 @@ import {
   setHookProviders,
   setTeamSwitchCallback,
 } from './transcriptParser.js';
+import { readTranscriptWorkingDirectory } from './transcriptWorkingDirectory.js';
 import type { AgentState } from './types.js';
 
 /** Callbacks that adapters register for platform-specific behavior. */
@@ -87,18 +89,18 @@ export class AgentRuntime {
 
   constructor(
     private readonly store: AgentStateStore,
-    providers: ReadonlyMap<string, HookProvider>,
+    private readonly providers: ReadonlyMap<string, HookProvider>,
   ) {
     // Wire module-level dependencies
     setDismissalTracker(this.dismissalTracker);
-    setHookProviders(providers);
-    setFileWatcherHookProviders(providers);
+    setHookProviders(this.providers);
+    setFileWatcherHookProviders(this.providers);
     this.subagentWatch = new SubagentWatch(store);
     setSubagentWatch(this.subagentWatch);
     // Agent Teams is Claude-only today; the first (and, in practice, only)
     // registered provider with `.team` set wins. Providers without team support
     // simply don't set HookProvider.team, so this loop is a no-op for them.
-    for (const provider of providers.values()) {
+    for (const provider of this.providers.values()) {
       if (provider.team) {
         setTeamProvider(provider.team);
       }
@@ -424,7 +426,11 @@ export class AgentRuntime {
   // ── Scanning ──
 
   /** Start project-level scanning for a directory. */
-  startProjectScan(projectDir: string, onAgentCreated?: (agent: AgentState) => void): void {
+  startProjectScan(
+    projectDir: string,
+    onAgentCreated?: (agent: AgentState) => void,
+    providerId?: string,
+  ): void {
     ensureProjectScan(
       projectDir,
       this.knownJsonlFiles,
@@ -439,6 +445,7 @@ export class AgentRuntime {
       () => this.store.persist(),
       onAgentCreated ?? ((agent) => this.registerAgent(agent.sessionId, agent.id)),
       this.hooksEnabled,
+      providerId,
     );
   }
 
@@ -507,11 +514,14 @@ export class AgentRuntime {
         continue;
       }
 
+      const providerId = p.providerId ?? inferProviderIdFromTranscriptPath(p.jsonlFile);
+      const workingDirectory = p.workingDirectory ?? readTranscriptWorkingDirectory(p.jsonlFile);
       const agent: AgentState = {
         id: p.id,
         sessionId: p.sessionId || path.basename(p.jsonlFile, '.jsonl'),
         terminalRef: undefined,
         isExternal: true,
+        workingDirectory,
         projectDir: p.projectDir,
         jsonlFile: p.jsonlFile,
         fileOffset: 0,
@@ -530,12 +540,12 @@ export class AgentRuntime {
         lastDataAt: 0,
         linesProcessed: 0,
         seenUnknownRecordTypes: new Set(),
-        folderName: p.folderName,
+        folderName: workingDirectory ? path.basename(workingDirectory) : p.folderName,
         label: p.label,
         hookDelivered: false,
         contextTokens: 0,
         maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
-        providerId: p.providerId,
+        providerId,
         teamName: p.teamName,
         agentName: p.agentName,
         isTeamLead: p.isTeamLead,

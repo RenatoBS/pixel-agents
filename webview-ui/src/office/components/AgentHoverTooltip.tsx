@@ -7,6 +7,7 @@ import {
   CHARACTER_SITTING_OFFSET_PX,
   CONTEXT_GAUGE_BG,
   CONTEXT_GAUGE_HEIGHT_PX,
+  providerDisplayLabel,
   TOOL_OVERLAY_VERTICAL_OFFSET,
 } from '../../constants.js';
 import type { SubagentCharacter } from '../../hooks/useExtensionMessages.js';
@@ -134,13 +135,20 @@ export function AgentHoverTooltip({
     ch.isSubagent && ch.parentAgentId !== null
       ? officeState.characters.get(ch.parentAgentId)
       : undefined;
+  const subagent = ch.isSubagent ? subagentCharacters.find((sub) => sub.id === visibleId) : undefined;
   const folderName = ch.folderName ?? parentCh?.folderName;
   const model = ch.model ?? parentCh?.model;
   const contextTokens = ch.isSubagent ? (parentCh?.contextTokens ?? 0) : ch.contextTokens;
   const maxContextTokens = ch.isSubagent ? (parentCh?.maxContextTokens ?? 0) : ch.maxContextTokens;
   const hasContext = contextTokens > 0;
   const contextRatio = hasContext ? contextTokens / maxContextTokens : 0;
-  const nameLine = ch.isTeamLead ? 'LEAD' : ch.agentName || ch.label || (ch.isSubagent ? 'Subtask' : 'Agent');
+  const nameLine = ch.isTeamLead
+    ? 'LEAD'
+    : ch.isSubagent
+      ? `[s] ${parentCh?.label || subagent?.label || providerDisplayLabel(parentCh?.providerId)}`
+      : ch.leadAgentId !== undefined
+        ? `[s] ${ch.label || ch.agentName || providerDisplayLabel(ch.providerId)}`
+        : ch.agentName || ch.label || 'Agent';
 
   return (
     <div
