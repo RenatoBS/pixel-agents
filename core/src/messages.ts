@@ -15,6 +15,12 @@ export type ServerMessage =
   | ExistingAgents
   | AgentLabel
   | AgentProvider
+  | ArchivedAgents
+  | AgentUnarchived
+  | AgentTerminalAvailability
+  | AgentCandidateDetected
+  | AgentCandidateDismissed
+  | AgentCandidates
   | AgentStatus
   | AgentToolStart
   | AgentToolDone
@@ -66,7 +72,13 @@ export type ClientMessage =
   | SetShowAreas
   | RequestDiagnostics
   | OpenAgentSummary
-  | OpenAgentTranscript;
+  | OpenAgentTranscript
+  | RequestArchivedAgents
+  | UnarchiveAgent
+  | RemoveArchivedAgent
+  | RequestAgentCandidates
+  | AcceptAgentCandidate
+  | DismissAgentCandidate;
 
 export interface ProviderCapabilities {
   type: 'providerCapabilities';
@@ -123,6 +135,63 @@ export interface AgentProvider {
   type: 'agentProvider';
   id: number;
   providerId: string;
+}
+
+export interface ArchivedAgents {
+  type: 'archivedAgents';
+  agents: ArchivedAgentSummary[];
+}
+
+export interface ArchivedAgentSummary {
+  id: number;
+  label?: string;
+  folderName?: string;
+  providerId: string;
+  isExternal?: boolean;
+  archivedAt: number;
+}
+
+export interface AgentUnarchived {
+  type: 'agentUnarchived';
+  id: number;
+  folderName?: string;
+  isExternal?: boolean;
+  terminalAvailable?: boolean;
+  palette?: number;
+  hueShift?: number;
+  providerId?: string;
+  label?: string;
+}
+
+export interface AgentTerminalAvailability {
+  type: 'agentTerminalAvailability';
+  id: number;
+  available: boolean;
+}
+
+export interface AgentCandidateDetected {
+  type: 'agentCandidateDetected';
+  candidateId: string;
+  providerId?: string;
+  folderName?: string;
+  detectedAt: number;
+}
+
+export interface AgentCandidateDismissed {
+  type: 'agentCandidateDismissed';
+  candidateId: string;
+}
+
+export interface AgentCandidates {
+  type: 'agentCandidates';
+  candidates: AgentCandidateSummary[];
+}
+
+export interface AgentCandidateSummary {
+  candidateId: string;
+  providerId?: string;
+  folderName?: string;
+  detectedAt: number;
 }
 
 export interface AgentStatus {
@@ -464,4 +533,32 @@ export interface OpenAgentSummary {
 export interface OpenAgentTranscript {
   type: 'openAgentTranscript';
   id: number;
+}
+
+export interface RequestArchivedAgents {
+  type: 'requestArchivedAgents';
+}
+
+export interface UnarchiveAgent {
+  type: 'unarchiveAgent';
+  id: number;
+}
+
+export interface RemoveArchivedAgent {
+  type: 'removeArchivedAgent';
+  id: number;
+}
+
+export interface RequestAgentCandidates {
+  type: 'requestAgentCandidates';
+}
+
+export interface AcceptAgentCandidate {
+  type: 'acceptAgentCandidate';
+  candidateId: string;
+}
+
+export interface DismissAgentCandidate {
+  type: 'dismissAgentCandidate';
+  candidateId: string;
 }

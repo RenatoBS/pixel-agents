@@ -62,11 +62,19 @@ _Avoid_: import, attach
 The character-level visual event: a character materializing into or dissolving out of the office. An agent is launched or adopted; its character spawns.
 
 **Dismiss**:
-Remove an agent from the office by user choice, without judging its session. A dismissed session is not re-adopted.
+Remove a teammate or sub-agent from the office by user choice, without judging its session. A dismissed session is not re-adopted. Main agents are never dismissed -- see Archived.
 _Avoid_: close, delete
 
-**Orphaned**:
-An agent whose transcript has been deleted, so the session it represents no longer exists. The office removes orphaned agents automatically.
+**Archived**:
+A main agent (launched by terminal or adopted as a top-level external session) the user closed from Pixel Agents. Its identity -- name, provider, path, session, appearance -- is kept on disk and offered back through "Archived Characters"; it never reappears in the office until unarchived. "Close" in the UI means Archived for main agents; teammates/sub-agents are still Dismissed by the same action. Only a main agent's own terminal/process dying, or its transcript being deleted, is detached instead -- see Detach.
+_Avoid_: closed alone (ambiguous with Dismiss), removed, deleted
+
+**Detach**:
+A main agent loses its live connection -- terminal closed outside Pixel Agents, CLI process exited, or its transcript deleted from disk -- without the user deciding to close it. The character stays exactly where it was, just without a working terminal/watcher, until the user resumes it or archives it themselves.
+_Avoid_: orphan/orphaned (see below; that name is taken by the pre-Detach behavior), disconnect (implies a network concept this isn't)
+
+**Orphaned** _(legacy term, superseded by Detach for main agents)_:
+Previously: an agent whose transcript had been deleted was removed automatically. That behavior now only applies to teammates/sub-agents; a main agent's transcript disappearing is Detach, not removal.
 _Avoid_: stale (implies inactivity or age, which never removes an agent), dead, ended
 
 ## Interaction

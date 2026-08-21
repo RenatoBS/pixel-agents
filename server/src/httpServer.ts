@@ -157,6 +157,10 @@ function registerWebSocketRoute(app: FastifyInstance, options: HttpServerOptions
 
     // Pipe store events to WebSocket client
     const onAgentAdded = (id: number, agent: AgentState) => {
+      // See the matching guard in PixelAgentsViewProvider.ts's agentAdded
+      // listener: a restore (or cross-window sync) can store.set() an
+      // already-archived agent -- must stay hidden until unarchiveAgent().
+      if (agent.archived) return;
       safeSend(socket, {
         type: 'agentCreated',
         id,
@@ -179,12 +183,36 @@ function registerWebSocketRoute(app: FastifyInstance, options: HttpServerOptions
       safeSend(socket, { type: 'agentClosed', id });
     };
 
+    // Archiving keeps the closeAgent/agentClosed contract unchanged from the
+    // client's perspective -- the character disappears from the office the
+    // same way a real removal always did. Only the server-side identity
+    // handling differs (kept, not deleted -- see AgentStateStore.setArchived).
+    const onAgentArchived = (id: number) => {
+      safeSend(socket, { type: 'agentClosed', id });
+    };
+
+    const onAgentUnarchived = (id: number, agent: AgentState) => {
+      safeSend(socket, {
+        type: 'agentUnarchived',
+        id,
+        folderName: agent.folderName,
+        isExternal: agent.isExternal || undefined,
+        terminalAvailable: false,
+        palette: agent.palette,
+        hueShift: agent.hueShift,
+        providerId: agent.providerId,
+        label: agent.label,
+      });
+    };
+
     const onBroadcast = (message: Record<string, unknown>) => {
       safeSend(socket, message);
     };
 
     store.on('agentAdded', onAgentAdded);
     store.on('agentRemoved', onAgentRemoved);
+    store.on('agentArchived', onAgentArchived);
+    store.on('agentUnarchived', onAgentUnarchived);
     store.on('broadcast', onBroadcast);
 
     // Handle incoming client messages
@@ -209,6 +237,8 @@ function registerWebSocketRoute(app: FastifyInstance, options: HttpServerOptions
     socket.on('close', () => {
       store.off('agentAdded', onAgentAdded);
       store.off('agentRemoved', onAgentRemoved);
+      store.off('agentArchived', onAgentArchived);
+      store.off('agentUnarchived', onAgentUnarchived);
       store.off('broadcast', onBroadcast);
     });
   });

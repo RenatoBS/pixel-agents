@@ -97,41 +97,30 @@ export interface AgentState {
   palette?: number;
   /** Hue shift in degrees (0-360). Rotates the base palette colors. */
   hueShift?: number;
+
+  // -- Archiving --
+  /** True when the user archived this agent from Pixel Agents. An archived
+   *  agent stays in the AgentStateStore Map (so knownJsonlFiles/dedup keep
+   *  working for free) but is excluded from the office view -- restore skips
+   *  it, and it only surfaces again via requestArchivedAgents/unarchiveAgent.
+   *  Only ever set on top-level agents; teammates/sub-agents are never
+   *  archived, only dismissed. */
+  archived?: boolean;
+  /** Timestamp (ms since epoch) this agent was archived. Undefined unless
+   *  archived is true. */
+  archivedAt?: number;
+
+  // -- Cross-window sync (server/src/agentStatePersistence.ts) --
+  /** Logical clock: advances only when AgentStateStore.markDirty(id) is
+   *  called ahead of the next persist(), never merely because persist() ran.
+   *  See PersistedAgent.updatedAt (core/src/schemas.ts) -- same field,
+   *  mirrored here so in-memory AgentState carries it without a round-trip
+   *  through disk. */
+  updatedAt?: number;
 }
 
-export interface PersistedAgent {
-  id: number;
-  sessionId?: string;
-  /** Terminal name — empty string for extension panel sessions */
-  terminalName: string;
-  /** Whether this agent was detected from an external source */
-  isExternal?: boolean;
-  jsonlFile: string;
-  /** Actual directory where the agent operates, when transcript metadata
-   *  exposes it. */
-  workingDirectory?: string;
-  projectDir: string;
-  /** Workspace folder name (only set for multi-root workspaces) */
-  folderName?: string;
-  /** Provider that created this agent (defaults to 'claude' for legacy entries) */
-  providerId?: string;
-  /** User-assigned display name shown above the character. Distinct from
-   *  agentName, which is the teammate role name. */
-  label?: string;
-
-  // -- Agent Teams --
-  teamName?: string;
-  agentName?: string;
-  isTeamLead?: boolean;
-  leadAgentId?: number;
-  teamUsesTmux?: boolean;
-  /** Live background-spawn tool ids on a lead. Persisted so the spawns'
-   *  transcripts are re-adopted after a reload; the spawned children
-   *  themselves are derived state and never persisted. */
-  backgroundAgentToolIds?: string[];
-  /** Preferred character palette (0-5). Persisted so colors stay stable
-   *  across server restarts; assignPaletteIfNeeded is a no-op on restore. */
-  palette?: number;
-  /** Hue shift in degrees (0-360). Persisted alongside palette. */
-  hueShift?: number;
-}
+// PersistedAgent used to be redeclared here, structurally identical to
+// core/src/schemas.ts's copy but not imported from it -- a duplication that
+// made it easy for the two to drift silently. Consolidated: this re-export
+// is the only PersistedAgent server code should ever import.
+export type { PersistedAgent } from '../../core/src/schemas.js';

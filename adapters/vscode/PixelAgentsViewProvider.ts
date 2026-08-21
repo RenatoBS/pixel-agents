@@ -5,8 +5,13 @@ import * as vscode from 'vscode';
 
 import type { StateAdapter } from '../../core/src/adapter.js';
 import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
+import type { PersistedAgent } from '../../core/src/schemas.js';
+import { buildArchivedAgentSummaries } from '../../server/src/agentArchive.js';
+import * as agentCandidates from '../../server/src/agentCandidates.js';
 import { buildAgentDiagnostics } from '../../server/src/agentDiagnostics.js';
 import { AgentRuntime } from '../../server/src/agentRuntime.js';
+import type { AgentStateWatcher } from '../../server/src/agentStatePersistence.js';
+import { watchAgentStateFile } from '../../server/src/agentStatePersistence.js';
 import { AgentStateStore } from '../../server/src/agentStateStore.js';
 import {
   buildAgentSummaryMarkdown,
@@ -31,7 +36,7 @@ import {
 } from '../../server/src/assetLoader.js';
 import { loadAllCharacters, loadAllFurniture, loadAllPets } from '../../server/src/assetReload.js';
 import { readConfig, writeConfig } from '../../server/src/configPersistence.js';
-import { HUE_SHIFT_MAX_DEG, PALETTE_COUNT } from '../../server/src/constants.js';
+import { DEFAULT_MAX_CONTEXT_TOKENS, HUE_SHIFT_MAX_DEG, PALETTE_COUNT } from '../../server/src/constants.js';
 import { setFolderNameResolver, setTerminalAdapter } from '../../server/src/fileWatcher.js';
 import type { LayoutWatcher } from '../../server/src/layoutPersistence.js';
 import {
@@ -48,6 +53,7 @@ import {
   uninstallAllHooks,
 } from '../../server/src/providers/index.js';
 import { PixelAgentsServer } from '../../server/src/server.js';
+import { isMainAgent } from '../../server/src/teamUtils.js';
 import type { AgentState } from '../../server/src/types.js';
 import {
   canOpenAgentTerminal,
@@ -113,6 +119,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   // Cross-window layout sync
   layoutWatcher: LayoutWatcher | null = null;
 
+  // Cross-window agent state sync (identity/lifecycle only -- see
+  // server/src/agentStatePersistence.ts). Standalone doesn't need this: it's
+  // a single process, and its browser tabs already share one in-memory
+  // AgentStateStore via the WS broadcast.
+  private agentStateWatcher: AgentStateWatcher | null = null;
+
   // Pixel Agents Server (hook event reception)
   private pixelAgentsServer: PixelAgentsServer | null = null;
   private adapter: StateAdapter;
@@ -127,7 +139,26 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   ) {
     this.adapter = adapter;
     this.store.setAdapter(this.adapter);
+    // Namespace is always 'vscode' here -- see extension.ts's FileStateAdapter
+    // construction; this class only ever runs inside the VS Code adapter.
+    this.agentStateWatcher = watchAgentStateFile('vscode', (persisted) => {
+      this.applyExternalAgentStateChange(persisted);
+    });
+    this.store.onPersisted = () => this.agentStateWatcher?.markOwnWrite();
     this.store.on('agentAdded', (id, agent) => {
+      // A restore (or a cross-window sync materializing a foreign agent) can
+      // store.set() an agent that's ALREADY archived -- it still needs to be
+      // in the Map (knownJsonlFiles/dedup, requestArchivedAgents), but must
+      // never flash into the office as a visible character. Only
+      // unarchiveAgent() (agentUnarchived event) is allowed to reveal it.
+      // Bug this fixes: on a fresh restore, EVERY archived entry used to fire
+      // this broadcast unconditionally -- existingAgents (sent right after,
+      // correctly filtered) only ever ADDS ids, never prunes, so the ghost
+      // characters stuck around until something else happened to remove
+      // them. A later webviewReady in the SAME process masked it (store.has
+      // already true, restoreAgents skips the store.set() that triggers
+      // this), which is why "minimize and reopen" looked like it self-fixed.
+      if (agent.archived) return;
       this.sendOrBuffer({
         type: 'agentCreated',
         id,
@@ -147,6 +178,26 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     });
     this.store.on('agentRemoved', (id) => {
       this.sendOrBuffer({ type: 'agentClosed', id });
+    });
+    // Archiving keeps the closeAgent/agentClosed contract unchanged from the
+    // webview's perspective -- the character disappears the same way a real
+    // removal always did. Only the server-side identity handling differs
+    // (kept, not deleted -- see AgentStateStore.setArchived).
+    this.store.on('agentArchived', (id) => {
+      this.sendOrBuffer({ type: 'agentClosed', id });
+    });
+    this.store.on('agentUnarchived', (id, agent) => {
+      this.sendOrBuffer({
+        type: 'agentUnarchived',
+        id,
+        folderName: agent.folderName,
+        isExternal: agent.isExternal || undefined,
+        terminalAvailable: canOpenAgentTerminal(agent, this.store),
+        palette: agent.palette,
+        hueShift: agent.hueShift,
+        providerId: agent.providerId,
+        label: agent.label,
+      });
     });
     this.store.on('broadcast', (message) => {
       this.sendOrBuffer(message);
@@ -468,11 +519,22 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       } else if (message.type === 'closeAgent') {
         const agent = this.store.get(message.id);
         if (agent) {
-          if (agent.terminalRef) {
+          // Archiving is main-agent only (decision: teammates/sub-agents keep
+          // today's lifecycle, governed by their team, not by the user
+          // closing them individually from Pixel Agents).
+          if (isMainAgent(agent)) {
+            // Capture the terminal BEFORE archiving: archiveAgent() clears
+            // agent.terminalRef itself (so a later onDidCloseTerminal never
+            // mistakes this dispose() for a terminal dying on its own), so
+            // `agent.terminalRef` is gone by the time this call returns.
+            const terminal = agent.terminalRef;
+            this.runtime.archiveAgent(message.id);
+            terminal?.dispose();
+          } else if (agent.terminalRef) {
             agent.terminalRef.dispose();
           } else {
-            // External agent -- remove from tracking and dismiss the file
-            // so the external scanner doesn't re-adopt it
+            // External teammate/sub-agent -- remove from tracking and dismiss
+            // the file so the external scanner doesn't re-adopt it.
             this.runtime.dismissalTracker.dismiss(agent.jsonlFile);
             this.runtime.removeAgent(message.id);
           }
@@ -482,6 +544,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         if (agent) {
           const raw = typeof message.label === 'string' ? message.label.trim() : '';
           agent.label = raw || undefined;
+          this.store.markDirty(message.id);
           this.store.persist();
           this.store.broadcast({ type: 'agentLabel', id: message.id, label: agent.label ?? '' });
         }
@@ -490,6 +553,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         const providerId = typeof message.providerId === 'string' ? message.providerId : undefined;
         if (agent && providerId) {
           agent.providerId = providerId;
+          this.store.markDirty(message.id);
           this.store.persist();
           this.store.broadcast({ type: 'agentProvider', id: message.id, providerId });
         }
@@ -513,6 +577,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             meta.palette < paletteCount
           ) {
             agent.palette = meta.palette;
+            this.store.markDirty(agent.id);
           }
           if (
             meta.hueShift !== undefined &&
@@ -521,6 +586,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             meta.hueShift <= HUE_SHIFT_MAX_DEG
           ) {
             agent.hueShift = meta.hueShift;
+            this.store.markDirty(agent.id);
           }
         }
         console.log(`[Pixel Agents] State: saveAgentSeats:`, JSON.stringify(seats));
@@ -693,8 +759,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           this.runtime.projectScanTimer,
           this.runtime.activeAgentId,
         );
-        // Register all restored agents with hook handler
+        // Register all restored agents with hook handler. Archived agents are
+        // skipped -- they're invisible until unarchived, and routing hooks to
+        // them while hidden would reactivate tool/status state nobody sees.
         for (const agent of this.store.values()) {
+          if (agent.archived) continue;
           this.runtime.registerAgent(agent.sessionId, agent.id);
         }
 
@@ -761,6 +830,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         console.log('[Extension] workspaceRoot:', workspaceRoot);
         const scannedDirs = new Set<string>();
         const scanAllProviderDirs = (cwd?: string): void => {
+          // Register the raw workspace path (not a provider storage dir) so
+          // isTrackedWorkspacePath() can recognize sessions from providers whose
+          // storage directory isn't workspace-scoped (Codex) -- see
+          // AgentRuntime.trackWorkspacePath's doc comment.
+          this.runtime.trackWorkspacePath(cwd || workspaceRoot || os.homedir());
           for (const provider of bundledProviders.values()) {
             const dir = getProjectDirPath(cwd, provider.id);
             console.log(`[Extension] projectDir (${provider.id}):`, dir);
@@ -891,6 +965,33 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           type: 'agentDiagnostics',
           agents: buildAgentDiagnostics(this.store),
         });
+      } else if (message.type === 'requestArchivedAgents') {
+        this.webview?.postMessage({
+          type: 'archivedAgents',
+          agents: buildArchivedAgentSummaries(this.store),
+        });
+      } else if (message.type === 'unarchiveAgent') {
+        const agent = this.store.get(message.id as number);
+        if (agent?.archived) {
+          this.runtime.unarchiveAgent(message.id as number);
+        }
+      } else if (message.type === 'removeArchivedAgent') {
+        // Archived-only guard: permanent delete, never a live agent.
+        const agent = this.store.get(message.id as number);
+        if (agent?.archived) {
+          this.runtime.removeAgent(message.id as number);
+        }
+      } else if (message.type === 'requestAgentCandidates') {
+        this.webview?.postMessage({
+          type: 'agentCandidates',
+          candidates: agentCandidates.list().map(agentCandidates.toSummary),
+        });
+      } else if (message.type === 'acceptAgentCandidate') {
+        const candidateId = message.candidateId as string;
+        if (candidateId) this.runtime.acceptCandidate(candidateId);
+      } else if (message.type === 'dismissAgentCandidate') {
+        const candidateId = message.candidateId as string;
+        if (candidateId) this.runtime.dismissCandidate(candidateId);
       } else if (message.type === 'openSessionsFolder') {
         const projectDir = getProjectDirPath();
         if (projectDir && fs.existsSync(projectDir)) {
@@ -997,14 +1098,29 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           if (this.runtime.activeAgentId.current === id) {
             this.runtime.activeAgentId.current = null;
           }
-          // If this is a team lead, remove its teammates
+          // Team cleanup happens regardless of why the terminal closed
+          // (decision: teammates keep today's lifecycle either way, whether
+          // the lead was archived or its terminal just died).
           if (agent.isTeamLead) {
             this.runtime.removeTeammates(id);
           }
-          // Dismiss JSONL so external scanner doesn't re-adopt it
-          this.runtime.dismissalTracker.dismiss(agent.jsonlFile);
-          this.runtime.unregisterAgent(agent.sessionId);
-          this.runtime.removeAgent(id);
+          if (isMainAgent(agent)) {
+            // Only a terminal that's still live can match `agent.terminalRef
+            // === closed` above -- archiveAgent() clears terminalRef itself,
+            // so an agent this handler already archived (via closeAgent)
+            // never reaches this branch at all; every main agent that DOES
+            // is a terminal that died on its own (closed from the Terminal
+            // panel, `exit` typed, the CLI process crashed). Never archive
+            // or remove for that -- the character keeps its identity, it
+            // just loses its live terminal until resumed or re-launched.
+            this.runtime.unregisterAgent(agent.sessionId);
+            this.runtime.detachAgent(id);
+          } else {
+            // Teammate/sub-agent close: unchanged existing behavior.
+            this.runtime.dismissalTracker.dismiss(agent.jsonlFile);
+            this.runtime.unregisterAgent(agent.sessionId);
+            this.runtime.removeAgent(id);
+          }
         }
       }
     });
@@ -1104,12 +1220,141 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
+  /**
+   * Apply a fresh external read of vscode-state.json (another VS Code
+   * window's write) to this window's local store. Order matters:
+   *   1. updateDiskSnapshot() first, unconditionally -- keeps persist()'s
+   *      merge base accurate no matter what the loop below does.
+   *   2. Leads (and non-team agents) before teammates -- a teammate synced in
+   *      before its lead exists locally would show up as a ghost with no
+   *      parent, so it's skipped for this tick if its lead isn't there yet
+   *      (retried automatically on the next ~2s poll). A background-spawn
+   *      child (leadAgentId set, no teamName) is never synced at all -- same
+   *      derived-state exclusion restoreAgents already applies; the 1s scan
+   *      re-materializes it independently in whichever window owns its lead.
+   */
+  private applyExternalAgentStateChange(persisted: PersistedAgent[]): void {
+    this.store.updateDiskSnapshot(persisted);
+
+    const leads = persisted.filter((p) => p.leadAgentId === undefined);
+    const teammates = persisted.filter((p) => p.leadAgentId !== undefined && p.teamName);
+    for (const p of [...leads, ...teammates]) {
+      if (p.leadAgentId !== undefined && !this.store.has(p.leadAgentId)) continue;
+      this.applyExternalAgentRecord(p);
+    }
+  }
+
+  /** Materialize a single record this window doesn't have yet, or adopt a
+   *  newer disk copy's identity/lifecycle fields into one it already does. */
+  private applyExternalAgentRecord(p: PersistedAgent): void {
+    const existing = this.store.get(p.id);
+
+    if (!existing) {
+      // New to this window: another window's agent (or this window just
+      // hasn't materialized it yet). Loaded for identity only -- no
+      // terminalRef, no JSONL watcher of our own (the owning window already
+      // tails it, and starting a second one here would double-process its
+      // transcript). No explicit hook-routing registration either: hook
+      // events for an unregistered sessionId already auto-discover the
+      // matching agent by scanning the store (hookEventHandler.ts) -- the
+      // same thing restoreAgents relies on for a boot-time restore.
+      const providerId =
+        p.providerId ?? inferProviderIdFromTranscriptPath(p.jsonlFile) ?? DEFAULT_PROVIDER_ID;
+      const agent: AgentState = {
+        id: p.id,
+        sessionId: p.sessionId ?? path.basename(p.jsonlFile, '.jsonl'),
+        terminalRef: undefined,
+        isExternal: p.isExternal ?? false,
+        workingDirectory: p.workingDirectory,
+        projectDir: p.projectDir,
+        jsonlFile: p.jsonlFile,
+        fileOffset: 0,
+        lineBuffer: '',
+        activeToolIds: new Set(),
+        activeToolStatuses: new Map(),
+        activeToolNames: new Map(),
+        activeSubagentToolIds: new Map(),
+        activeSubagentToolNames: new Map(),
+        backgroundAgentToolIds: new Set(p.backgroundAgentToolIds ?? []),
+        isWaiting: false,
+        permissionSent: false,
+        hadToolsInTurn: false,
+        lastDataAt: 0,
+        linesProcessed: 0,
+        seenUnknownRecordTypes: new Set(),
+        folderName: p.folderName,
+        label: p.label,
+        hookDelivered: false,
+        contextTokens: 0,
+        maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+        providerId,
+        teamName: p.teamName,
+        agentName: p.agentName,
+        isTeamLead: p.agentName ? undefined : p.isTeamLead,
+        leadAgentId: p.leadAgentId,
+        teamUsesTmux: p.teamUsesTmux,
+        palette: p.palette,
+        hueShift: p.hueShift,
+        archived: p.archived,
+        archivedAt: p.archivedAt,
+        updatedAt: p.updatedAt,
+      };
+      this.store.set(p.id, agent); // fires agentAdded -> agentCreated broadcast
+      return;
+    }
+
+    // Already tracked locally -- only adopt disk's fields when disk is
+    // actually newer. This window may well be the OWNER, whose own local
+    // edits are the source of truth; blindly copying disk over an owner's
+    // live state would fight its own writes on the very next persist().
+    // Never touches activity fields (tools, waiting, context) -- those only
+    // ever come from this window's own hooks/JSONL tailing for an agent it
+    // owns, never from this sync.
+    if ((p.updatedAt ?? 0) <= (existing.updatedAt ?? 0)) return;
+
+    if (existing.label !== p.label) {
+      existing.label = p.label;
+      this.store.broadcast({ type: 'agentLabel', id: p.id, label: existing.label ?? '' });
+    }
+    if (existing.providerId !== p.providerId) {
+      existing.providerId = p.providerId;
+      this.store.broadcast({ type: 'agentProvider', id: p.id, providerId: existing.providerId });
+    }
+    // palette/hueShift/folderName have no dedicated live-update broadcast --
+    // applied to AgentState so the NEXT agentCreated/restore reflects them
+    // correctly, but an already-rendered character in this window won't
+    // instantly recolor. Accepted, narrow: cosmetic-only, self-corrects on
+    // this agent's next agentCreated (e.g. after a reload).
+    existing.palette = p.palette;
+    existing.hueShift = p.hueShift;
+    existing.folderName = p.folderName;
+    existing.updatedAt = p.updatedAt;
+
+    const wasArchived = !!existing.archived;
+    const nowArchived = !!p.archived;
+    if (wasArchived !== nowArchived) {
+      if (nowArchived && existing.terminalRef) {
+        // This window owns the live terminal for an agent another window
+        // just archived -- close it locally too, same cleanup closeAgent()
+        // already does when the user archives from THIS window directly.
+        const dying = existing.terminalRef;
+        existing.terminalRef = undefined;
+        dying.dispose();
+      }
+      // dirty=false: adopting an external decision, not making a new local
+      // one -- see AgentStateStore.setArchived's doc comment.
+      this.store.setArchived(p.id, nowArchived, false);
+    }
+  }
+
   dispose() {
     this.pixelAgentsServer?.stop();
     this.pixelAgentsServer = null;
     this.runtime.dispose();
     this.layoutWatcher?.dispose();
     this.layoutWatcher = null;
+    this.agentStateWatcher?.dispose();
+    this.agentStateWatcher = null;
     this.store.dispose();
   }
 }

@@ -7,15 +7,16 @@ import {
   CharacterContextMenu,
   type CharacterContextMenuState,
 } from './components/CharacterContextMenu.js';
+import { CharactersModal } from './components/CharactersModal.js';
 import { ConnectionIndicator } from './components/ConnectionIndicator.js';
 import { DebugView } from './components/DebugView.js';
+import { DiscoveredSessionsModal } from './components/DiscoveredSessionsModal.js';
 import { EditActionBar } from './components/EditActionBar.js';
 import { type AgentSetupValues,LaunchAgentModal } from './components/LaunchAgentModal.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { Tooltip } from './components/Tooltip.js';
 import { Modal } from './components/ui/Modal.js';
-import { UsageModal } from './components/UsageModal.js';
 import { VersionIndicator } from './components/VersionIndicator.js';
 import { ZoomControls } from './components/ZoomControls.js';
 import { DEFAULT_ZOOM } from './constants.js';
@@ -111,6 +112,9 @@ function App() {
     setAreaMappings,
     showAreas,
     setShowAreas,
+    agentCandidates,
+    acceptAgentCandidate,
+    dismissAgentCandidate,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
 
   // Show migration notice once layout reset is detected
@@ -119,7 +123,8 @@ function App() {
 
   const [isChangelogOpen, setIsChangelogOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isUsageOpen, setIsUsageOpen] = useState(false);
+  const [isCharactersOpen, setIsCharactersOpen] = useState(false);
+  const [isDiscoveredSessionsOpen, setIsDiscoveredSessionsOpen] = useState(false);
   const [isHooksInfoOpen, setIsHooksInfoOpen] = useState(false);
   const [hooksTooltipDismissed, setHooksTooltipDismissed] = useState(false);
   const [isDebugMode, setIsDebugMode] = useState(false);
@@ -280,6 +285,10 @@ function App() {
     },
     [editingAgentId],
   );
+
+  const handleFocusAgentTerminal = useCallback((agentId: number) => {
+    sendFocusAgent(agentId, 'terminal');
+  }, []);
 
   const handleOpenConversation = useCallback((agentId: number) => {
     sendFocusAgent(agentId, 'conversation');
@@ -590,16 +599,30 @@ function App() {
         onToggleEditMode={editor.handleToggleEditMode}
         isSettingsOpen={isSettingsOpen}
         onToggleSettings={() => setIsSettingsOpen((v) => !v)}
-        isUsageOpen={isUsageOpen}
-        onToggleUsage={() => setIsUsageOpen((v) => !v)}
+        isCharactersOpen={isCharactersOpen}
+        onToggleCharacters={() => setIsCharactersOpen((v) => !v)}
+        isDiscoveredSessionsOpen={isDiscoveredSessionsOpen}
+        onToggleDiscoveredSessions={() => setIsDiscoveredSessionsOpen((v) => !v)}
+        pendingCandidateCount={agentCandidates.length}
         workspaceFolders={workspaceFolders}
       />
 
-      <UsageModal
-        isOpen={isUsageOpen}
-        onClose={() => setIsUsageOpen(false)}
+      <CharactersModal
+        isOpen={isCharactersOpen}
+        onClose={() => setIsCharactersOpen(false)}
         agents={agents}
         officeState={officeState}
+        onSelectAgent={handleSelectAgent}
+        onFocusAgent={handleFocusAgentTerminal}
+        onCloseAgent={handleCloseAgent}
+      />
+
+      <DiscoveredSessionsModal
+        isOpen={isDiscoveredSessionsOpen}
+        onClose={() => setIsDiscoveredSessionsOpen(false)}
+        candidates={agentCandidates}
+        onAccept={acceptAgentCandidate}
+        onDismiss={dismissAgentCandidate}
       />
 
       <VersionIndicator

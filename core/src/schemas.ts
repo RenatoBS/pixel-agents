@@ -41,6 +41,22 @@ export interface PersistedAgent {
   palette?: number;
   /** Hue shift in degrees (0-360). Persisted alongside palette. */
   hueShift?: number;
+  /** True when the user archived this agent from Pixel Agents. Archived agents
+   *  keep their identity on disk (name, provider, path, session) but are
+   *  hidden from the office until unarchived. Only ever set on top-level
+   *  agents -- teammates/sub-agents are never archived, only dismissed. */
+  archived?: boolean;
+  /** Timestamp (ms since epoch) this agent was archived. Undefined unless
+   *  archived is true. */
+  archivedAt?: number;
+  /** Logical clock (ms since epoch of the mutation, not of the write) --
+   *  advances only on an intentional field change (AgentStateStore.markDirty),
+   *  never merely because persist() happened to run. Used by cross-window
+   *  sync (server/src/agentStatePersistence.ts) to decide which side of a
+   *  conflicting record is newer: a window that only mirrors another
+   *  window's agent must never look "newer" than the window that actually
+   *  owns it just because its own persist() ran more recently. */
+  updatedAt?: number;
 }
 
 /** Agent seat assignment with visual identity

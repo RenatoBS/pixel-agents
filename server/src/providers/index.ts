@@ -13,6 +13,8 @@
  */
 
 import type { HookProvider } from '../../../core/src/provider.js';
+import type { AgentStateStore } from '../agentStateStore.js';
+import type { AgentState } from '../types.js';
 import { claudeProvider } from './hook/claude/claude.js';
 import { copyHookScript as copyClaudeHookScript } from './hook/claude/claudeHookInstaller.js';
 import { codexProvider } from './hook/codex/codex.js';
@@ -37,6 +39,29 @@ export const bundledProviders: ReadonlyMap<string, HookProvider> = new Map([
   [cursorProvider.id, cursorProvider],
   [codexProvider.id, codexProvider],
 ]);
+
+/** Default provider id used when a caller doesn't specify one (e.g. auto-spawn,
+ *  or callers written before multi-provider support). */
+export const DEFAULT_PROVIDER_ID = 'claude';
+
+/**
+ * Whether the current window/surface can open this agent's terminal surface.
+ * A running terminal can be focused directly; sessions observed from another
+ * window (or detached from theirs, see AgentRuntime.detachAgent) can be
+ * resumed into a newly-created local terminal when their provider supports
+ * exact-session resume. Lives here (not in the VS Code adapter) because
+ * AgentRuntime -- shared by VS Code and standalone -- needs it to compute
+ * agentTerminalAvailability broadcasts; re-exported from
+ * adapters/vscode/agentManager.ts for existing callers.
+ */
+export function canOpenAgentTerminal(agent: AgentState, agents: AgentStateStore): boolean {
+  const owner =
+    agent.terminalRef || agent.leadAgentId === undefined ? agent : agents.get(agent.leadAgentId) ?? agent;
+  if (owner.terminalRef) return true;
+  if (owner.sessionId.startsWith('pending-')) return false;
+  const provider = bundledProviders.get(owner.providerId ?? DEFAULT_PROVIDER_ID) ?? claudeProvider;
+  return !!provider.buildResumeCommand;
+}
 
 /**
  * Recover the provider for persistence records written before providerId was

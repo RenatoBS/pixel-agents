@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { AgentStateStore } from '../src/agentStateStore.js';
-import { getInlineTeammates, hasInlineTeammates, isInlineTeammateOf } from '../src/teamUtils.js';
+import {
+  getInlineTeammates,
+  hasInlineTeammates,
+  isInlineTeammateOf,
+  isMainAgent,
+} from '../src/teamUtils.js';
 import type { AgentState } from '../src/types.js';
 
 /** Minimal AgentState for testing -- only the fields teamUtils actually reads. */
@@ -22,6 +27,20 @@ function storeFrom(entries: Array<[number, AgentState]>): AgentStateStore {
 }
 
 describe('teamUtils', () => {
+  describe('isMainAgent', () => {
+    it('returns true for an agent with no lead and no agentName', () => {
+      expect(isMainAgent(agent({ leadAgentId: undefined, agentName: undefined }))).toBe(true);
+    });
+
+    it('returns false for a teammate (leadAgentId + agentName both set)', () => {
+      expect(isMainAgent(agent({ leadAgentId: 1, agentName: 'web-researcher' }))).toBe(false);
+    });
+
+    it('returns false when only leadAgentId is set (background-teammate child)', () => {
+      expect(isMainAgent(agent({ leadAgentId: 1, agentName: undefined }))).toBe(false);
+    });
+  });
+
   describe('isInlineTeammateOf', () => {
     it('returns true when leadAgentId matches and teamUsesTmux is false', () => {
       expect(isInlineTeammateOf(agent({ leadAgentId: 5, teamUsesTmux: false }), 5)).toBe(true);

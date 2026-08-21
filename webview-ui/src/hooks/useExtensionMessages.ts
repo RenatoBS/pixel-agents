@@ -39,6 +39,16 @@ export interface SubagentCharacter {
   label: string;
 }
 
+/** A session Pixel Agents detected but hasn't created a character for yet --
+ *  awaiting an explicit accept/dismiss from the user (see
+ *  server/src/agentCandidates.ts). */
+export interface AgentCandidateSummary {
+  candidateId: string;
+  providerId?: string;
+  folderName?: string;
+  detectedAt: number;
+}
+
 interface FurnitureAsset {
   id: string;
   name: string;
@@ -99,6 +109,11 @@ interface ExtensionMessageState {
   setAreaMappings: (m: Record<string, string[]>) => void;
   showAreas: boolean;
   setShowAreas: (v: boolean) => void;
+  /** Sessions detected but not yet confirmed -- drives the Discovered Sessions
+   *  modal and its badge count on BottomToolbar. */
+  agentCandidates: AgentCandidateSummary[];
+  acceptAgentCandidate: (candidateId: string) => void;
+  dismissAgentCandidate: (candidateId: string) => void;
 }
 
 function saveAgentSeats(os: OfficeState): void {
@@ -143,6 +158,7 @@ export function useExtensionMessages(
   const [hooksInfoShown, setHooksInfoShown] = useState(true);
   const [areaMappings, setAreaMappings] = useState<Record<string, string[]>>({});
   const [showAreas, setShowAreas] = useState(false);
+  const [agentCandidates, setAgentCandidates] = useState<AgentCandidateSummary[]>([]);
 
   // The renderer keeps its own module-level copy (read every rAF frame), so both
   // sources of truth move together — the persisted value on settingsLoaded and
@@ -155,6 +171,19 @@ export function useExtensionMessages(
   const setDefaultZoom = useCallback((value: number) => {
     setDefaultZoomState(value);
     transport.send({ type: 'setDefaultZoom', value });
+  }, []);
+
+  // Optimistic removal on click, same as CharactersModal's unarchive handler
+  // -- agentCandidateDismissed round-trips back and would remove it again, a
+  // harmless no-op filter over an already-empty match.
+  const acceptAgentCandidate = useCallback((candidateId: string) => {
+    transport.send({ type: 'acceptAgentCandidate', candidateId });
+    setAgentCandidates((prev) => prev.filter((c) => c.candidateId !== candidateId));
+  }, []);
+
+  const dismissAgentCandidate = useCallback((candidateId: string) => {
+    transport.send({ type: 'dismissAgentCandidate', candidateId });
+    setAgentCandidates((prev) => prev.filter((c) => c.candidateId !== candidateId));
   }, []);
 
   // Track whether initial layout has been loaded (ref to avoid re-render)
@@ -345,6 +374,35 @@ export function useExtensionMessages(
         os.removeAllSubagents(id);
         setSubagentCharacters((prev) => prev.filter((s) => s.parentAgentId !== id));
         os.removeAgent(id);
+      } else if (msg.type === 'agentUnarchived') {
+        // A previously archived main agent reappeared in the office. Mirrors
+        // agentCreated's non-teammate branch -- archiving is main-agent only,
+        // so there's no team metadata to restore here.
+        const id = msg.id as number;
+        const folderName = msg.folderName as string | undefined;
+        const providerId = msg.providerId as string | undefined;
+        const label = msg.label as string | undefined;
+        const palette = msg.palette as number | undefined;
+        const hueShift = msg.hueShift as number | undefined;
+        setAgents((prev) => (prev.includes(id) ? prev : [...prev, id]));
+        setSelectedAgent(id);
+        os.addAgent(id, palette, hueShift, undefined, undefined, folderName, undefined, providerId);
+        noteFolderName(folderName);
+        if (isHeadlessAgent(msg.isExternal as boolean | undefined)) {
+          os.setHeadless(id, true);
+        }
+        if (typeof msg.terminalAvailable === 'boolean') {
+          os.setTerminalAvailable(id, msg.terminalAvailable);
+        }
+        if (label) os.setAgentLabel(id, label);
+        if (layoutReadyRef.current) saveAgentSeats(os);
+      } else if (msg.type === 'agentTerminalAvailability') {
+        // An already-visible agent's terminal focusability changed (its
+        // terminal died on its own, or it became resumable again) -- the
+        // character itself is untouched, only whether it can be focused.
+        const id = msg.id as number;
+        const available = msg.available as boolean;
+        os.setTerminalAvailable(id, available);
       } else if (msg.type === 'existingAgents') {
         const incoming = msg.agents as number[];
         const meta = (msg.agentMeta || {}) as Record<number, ExistingAgentMeta>;
@@ -751,10 +809,29 @@ export function useExtensionMessages(
       } else if (msg.type === 'agentProvider') {
         const id = msg.id as number;
         os.setAgentProvider(id, msg.providerId as string | undefined);
+      } else if (msg.type === 'agentCandidates') {
+        setAgentCandidates(msg.candidates as AgentCandidateSummary[]);
+      } else if (msg.type === 'agentCandidateDetected') {
+        const candidate: AgentCandidateSummary = {
+          candidateId: msg.candidateId as string,
+          providerId: msg.providerId as string | undefined,
+          folderName: msg.folderName as string | undefined,
+          detectedAt: msg.detectedAt as number,
+        };
+        setAgentCandidates((prev) =>
+          prev.some((c) => c.candidateId === candidate.candidateId) ? prev : [...prev, candidate],
+        );
+      } else if (msg.type === 'agentCandidateDismissed') {
+        const candidateId = msg.candidateId as string;
+        setAgentCandidates((prev) => prev.filter((c) => c.candidateId !== candidateId));
       }
     };
     const unsubscribe = transport.onMessage(handler);
     transport.send({ type: 'webviewReady' });
+    // Candidates aren't part of the existingAgents push on connect (they
+    // aren't agents) -- request the pending list explicitly so a reload
+    // doesn't lose the badge count until the next detection event.
+    transport.send({ type: 'requestAgentCandidates' });
     return unsubscribe;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [getOfficeState]);
@@ -803,5 +880,8 @@ export function useExtensionMessages(
     setAreaMappings,
     showAreas,
     setShowAreas,
+    agentCandidates,
+    acceptAgentCandidate,
+    dismissAgentCandidate,
   };
 }

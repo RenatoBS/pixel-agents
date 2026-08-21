@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import type { HookProvider } from '../../core/src/provider.js';
+import * as agentCandidates from './agentCandidates.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import {
   DEFAULT_MAX_CONTEXT_TOKENS,
@@ -25,9 +26,12 @@ import {
   attachResolvedTranscriptPath,
   ensureProjectScan,
   isTrackedProjectDir,
+  isTrackedWorkspacePath,
   reassignAgentToFile,
+  reconcilePendingLaunchFromHook,
   scanForBackgroundAgentFiles,
   scanForTeammateFiles,
+  setAgentDetachCallback,
   setAgentRemovalCallback,
   setDismissalTracker,
   setHookProviders as setFileWatcherHookProviders,
@@ -38,12 +42,17 @@ import {
   startExternalSessionScanning,
   startFileWatching,
   startStaleExternalAgentCheck,
+  trackWorkspacePath as trackWorkspacePathInFileWatcher,
 } from './fileWatcher.js';
 import type { HookEvent } from './hookEventHandler.js';
 import { HookEventHandler } from './hookEventHandler.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
 import { PathSet, pathsMatch } from './pathKey.js';
-import { bundledProviders, inferProviderIdFromTranscriptPath } from './providers/index.js';
+import {
+  bundledProviders,
+  canOpenAgentTerminal,
+  inferProviderIdFromTranscriptPath,
+} from './providers/index.js';
 import { SessionRouter } from './sessionRouter.js';
 import { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer } from './timerManager.js';
@@ -114,6 +123,7 @@ export class AgentRuntime {
       }
     }
     setAgentRemovalCallback((id) => this.removeAgent(id));
+    setAgentDetachCallback((id) => this.detachAgent(id));
     setTeammateRemovalCallback((id) => this.removeTeammate(id, 'team-config'));
     // New-style teammates run their own sessions; registering routes their hook
     // events (PreToolUse, Stop, SessionEnd) directly to the teammate agent.
@@ -225,20 +235,38 @@ export class AgentRuntime {
             }
           }
         }
-        if (!isTrackedProjectDir(projectDir) && !this.watchAllSessions.current) {
+        // Providers whose storage directory isn't workspace-scoped (Codex:
+        // partitions by date, not by project -- see getSessionDirs) resolve
+        // EVERY cwd to the same projectDir, so isTrackedProjectDir(projectDir)
+        // is true for their sessions regardless of which workspace they came
+        // from the moment any one of their sessions has been scanned once.
+        // Check the session's own cwd against the workspaces actually open
+        // instead, so a Codex session from an unrelated project still isn't
+        // adopted just because this process also has a Codex session tracked
+        // elsewhere.
+        const isTracked =
+          provider?.sessionDirsAreWorkspaceScoped === false
+            ? isTrackedWorkspacePath(cwd)
+            : isTrackedProjectDir(projectDir);
+        if (!isTracked && !this.watchAllSessions.current) {
           console.log(
             `[Pixel Agents] Hook: external session ${sessionId.slice(0, 8)}... not adopted ` +
               `(project untracked, Watch All Sessions off)`,
           );
           return;
         }
+        // A pending placeholder means this hook is completing a Launch the
+        // user already initiated here (Cursor/Codex generate their own
+        // session id, so launchNewTerminal seeds a `pending-<providerId>-*`
+        // placeholder and this hook resolves it) -- not a newly-detected
+        // external session. It must complete immediately either way, same
+        // as before this session's candidate-confirmation flow existed.
         let adoptedAgentId: number | undefined;
-        adoptExternalSessionFromHook(
+        const reconciled = reconcilePendingLaunchFromHook(
           sessionId,
           resolvedTranscriptPath,
           cwd,
           this.knownJsonlFiles,
-          this.store.nextAgentId,
           this.store,
           this.fileWatchers,
           this.pollingTimers,
@@ -252,15 +280,30 @@ export class AgentRuntime {
           providerId,
         );
 
-        // The first resolveTranscriptPath attempt above can race the CLI's own
-        // lazy file creation (Cursor/Codex write the transcript on first turn,
-        // not at process start) and come up empty -- adoptExternalSessionFromHook
-        // then created a hooks-only agent with no jsonlFile. Retry a few times
-        // so Summary/History (and heuristic JSONL parsing) recover once the file
-        // actually appears, instead of the agent being stuck hooks-only forever.
-        if (!resolvedTranscriptPath && provider?.resolveTranscriptPath && adoptedAgentId !== undefined) {
-          this.retryResolveTranscriptPath(adoptedAgentId, sessionId, cwd, provider, 1);
+        if (reconciled) {
+          // The first resolveTranscriptPath attempt above can race the CLI's own
+          // lazy file creation (Cursor/Codex write the transcript on first turn,
+          // not at process start) and come up empty -- the placeholder is left
+          // with no jsonlFile. Retry a few times so Summary/History (and heuristic
+          // JSONL parsing) recover once the file actually appears, instead of the
+          // agent being stuck hooks-only forever.
+          if (!resolvedTranscriptPath && provider?.resolveTranscriptPath && adoptedAgentId !== undefined) {
+            this.retryResolveTranscriptPath(adoptedAgentId, sessionId, cwd, provider, 1);
+          }
+          return;
         }
+
+        // Anything else is a genuine "session Pixel Agents didn't start" --
+        // propose it as a candidate awaiting user confirmation instead of
+        // creating a character automatically (see agentCandidates.ts).
+        const candidate = agentCandidates.propose({
+          providerId,
+          sessionId,
+          transcriptPath: resolvedTranscriptPath,
+          cwd,
+          folderName: cwd ? path.basename(cwd) : undefined,
+        });
+        if (candidate) this.store.broadcast({ type: 'agentCandidateDetected', ...agentCandidates.toSummary(candidate) });
       },
       onSessionClear: (agentId, newSessionId, newTranscriptPath) => {
         if (newTranscriptPath) {
@@ -313,16 +356,25 @@ export class AgentRuntime {
       onSessionEnd: (agentId) => {
         const agent = this.store.get(agentId);
         if (!agent) return;
-        this.dismissalTracker.clearSeededMtime(agent.jsonlFile);
-        this.dismissalTracker.dismiss(agent.jsonlFile);
         // Covers real team leads AND leads of background teammates (which
         // have children but no teamName). No-op when childless.
         this.removeTeammates(agentId);
         // Unnamed background spawns die with their lead's session too.
         this.subagentWatch.removeByLead(agentId);
         if (agent.isExternal) {
+          // The session genuinely ended, but the character stays -- just
+          // disconnected -- until the user archives it from Pixel Agents
+          // (decision: SessionEnd alone never archives). Skip dismiss() here
+          // on purpose: the agent keeps its jsonlFile "known" in the store,
+          // so a later /resume of the same session re-attaches to this same
+          // character (adoptExternalSessionFromHook already guards against
+          // adopting a file that's still tracked by an agent) instead of
+          // dismiss blocking readoption for nothing.
           this.unregisterAgent(agent.sessionId);
-          this.removeAgent(agentId);
+          this.detachAgent(agentId);
+        } else {
+          this.dismissalTracker.clearSeededMtime(agent.jsonlFile);
+          this.dismissalTracker.dismiss(agent.jsonlFile);
         }
       },
     });
@@ -352,11 +404,9 @@ export class AgentRuntime {
 
   // ── Agent removal (shared cleanup) ──
 
-  /** Remove an agent: stop watchers, cancel timers, delete from store. */
-  removeAgent(id: number): void {
-    const agent = this.store.get(id);
-    if (!agent) return;
-
+  /** Stop every timer/watcher tracking an agent, without touching the store.
+   *  Shared by removeAgent, archiveAgent, detachAgent, and dispose(). */
+  private stopWatchersFor(id: number): void {
     // Stop JSONL poll timer
     const jpTimer = this.jsonlPollTimers.get(id);
     if (jpTimer) {
@@ -376,6 +426,21 @@ export class AgentRuntime {
     // Cancel timers
     cancelWaitingTimer(id, this.waitingTimers);
     cancelPermissionTimer(id, this.permissionTimers);
+  }
+
+  /** Remove an agent for real: stop watchers, cancel timers, delete from
+   *  store, persist the deletion. This is a genuine, permanent removal --
+   *  restricted today to teammates/sub-agents (removeTeammate/removeTeammates)
+   *  and to "never a real session" phantoms. A top-level agent the user closes
+   *  from Pixel Agents goes through archiveAgent() instead, which keeps its
+   *  identity; a top-level agent whose terminal/process just died goes through
+   *  detachAgent(), which also keeps it. See CONTEXT.md's Dismiss vs Archived
+   *  vs Orphaned distinction. */
+  removeAgent(id: number): void {
+    const agent = this.store.get(id);
+    if (!agent) return;
+
+    this.stopWatchersFor(id);
 
     // Notify adapter before deleting from store
     this.lifecycleCallbacks.onAgentRemoved?.(id, agent);
@@ -383,6 +448,121 @@ export class AgentRuntime {
     // Remove from store (fires agentRemoved event) and persist
     this.store.delete(id);
     this.store.persist();
+  }
+
+  /** Archive a top-level agent: the user closed it from Pixel Agents. Stops
+   *  watchers/timers (it's invisible now, no need to keep tailing its JSONL),
+   *  clears any terminalRef (an archived agent has no live terminal by
+   *  definition -- also what keeps VS Code's onDidCloseTerminal from later
+   *  matching this agent and mistaking its own dispose() echo for a terminal
+   *  dying on its own), marks it archived in the store (stays in the Map --
+   *  see AgentStateStore.setArchived), and persists. Adapters that also own
+   *  a live terminal (VS Code) must capture their own reference to it BEFORE
+   *  calling this and dispose() it themselves afterwards -- agent.terminalRef
+   *  is gone by the time this returns. Never called for teammates/sub-agents
+   *  (decision: archiving is main-agent only; use removeAgent/removeTeammate
+   *  for those instead). */
+  archiveAgent(id: number): void {
+    const agent = this.store.get(id);
+    if (!agent || agent.archived) return;
+    this.stopWatchersFor(id);
+    agent.terminalRef = undefined;
+    this.lifecycleCallbacks.onAgentRemoved?.(id, agent);
+    this.store.setArchived(id, true);
+    this.store.persist();
+  }
+
+  /** Restore a previously archived agent back to the office: un-marks it,
+   *  persists, and resumes JSONL watching/hook routing if its transcript
+   *  still exists. Deliberately never spawns or attaches a terminal -- that
+   *  stays a separate, explicit action via the existing resume/focus
+   *  affordance (canOpenAgentTerminal), the same one an agent detached by a
+   *  dead terminal already relies on. */
+  unarchiveAgent(id: number): void {
+    const agent = this.store.get(id);
+    if (!agent || !agent.archived) return;
+    this.store.setArchived(id, false);
+    this.store.persist();
+    if (agent.jsonlFile) {
+      try {
+        if (fs.existsSync(agent.jsonlFile)) {
+          const stat = fs.statSync(agent.jsonlFile);
+          agent.fileOffset = stat.size;
+          startFileWatching(
+            id,
+            agent.jsonlFile,
+            this.store,
+            this.fileWatchers,
+            this.pollingTimers,
+            this.waitingTimers,
+            this.permissionTimers,
+          );
+        }
+      } catch {
+        /* ignore stat errors on unarchive */
+      }
+    }
+    this.registerAgent(agent.sessionId, id);
+  }
+
+  /** Confirm a detected session as a real agent: pulls the candidate's data
+   *  and performs the actual adoption (adoptExternalSessionFromHook) --
+   *  identical to what used to happen automatically before the
+   *  candidate-confirmation flow existed. Creating the AgentState fires
+   *  agentAdded on the store, which the broadcast layer already translates
+   *  into agentCreated -- no separate broadcast for that half. Still
+   *  broadcasts agentCandidateDismissed for the candidateId itself, though:
+   *  it's no longer pending either way (accepted, not rejected, but every
+   *  client showing a Discovered Sessions list needs it gone from there the
+   *  same way). No-op if the candidate id is unknown (already
+   *  accepted/dismissed/dropped). */
+  acceptCandidate(candidateId: string): void {
+    const candidate = agentCandidates.accept(candidateId);
+    if (!candidate) return;
+    this.store.broadcast({ type: 'agentCandidateDismissed', candidateId });
+    adoptExternalSessionFromHook(
+      candidate.sessionId,
+      candidate.transcriptPath,
+      candidate.cwd ?? '',
+      this.knownJsonlFiles,
+      this.store.nextAgentId,
+      this.store,
+      this.fileWatchers,
+      this.pollingTimers,
+      this.waitingTimers,
+      this.permissionTimers,
+      () => this.store.persist(),
+      (agent) => this.registerAgent(agent.sessionId, agent.id),
+      candidate.providerId,
+    );
+  }
+
+  /** Reject a detected session by user choice: drops the candidate (with a
+   *  cooldown so the next scan tick doesn't immediately re-propose the same
+   *  session) and broadcasts agentCandidateDismissed. No-op if the id is
+   *  already gone. */
+  dismissCandidate(candidateId: string): void {
+    if (!agentCandidates.list().some((c) => c.id === candidateId)) return;
+    agentCandidates.dismiss(candidateId);
+    this.store.broadcast({ type: 'agentCandidateDismissed', candidateId });
+  }
+
+  /** Detach a top-level agent from a terminal/process that died or ended on
+   *  its own -- NOT a user decision, so identity is never touched: the agent
+   *  stays in the store, active, just without a live terminalRef. Stops
+   *  watchers/timers (nothing more will arrive on this connection) and
+   *  broadcasts the new terminal availability so an already-open panel
+   *  reflects it without a reload. Never persists a removal. */
+  detachAgent(id: number): void {
+    const agent = this.store.get(id);
+    if (!agent) return;
+    this.stopWatchersFor(id);
+    agent.terminalRef = undefined;
+    this.store.broadcast({
+      type: 'agentTerminalAvailability',
+      id,
+      available: canOpenAgentTerminal(agent, this.store),
+    });
   }
 
   /** Remove a single teammate agent. */
@@ -481,6 +661,14 @@ export class AgentRuntime {
 
   // ── Scanning ──
 
+  /** Register a raw workspace/cwd path (not a provider storage dir) as tracked,
+   *  so isTrackedWorkspacePath() recognizes sessions launched from it. Needed
+   *  alongside startProjectScan()'s provider-storage-dir tracking for providers
+   *  whose storage directory isn't workspace-scoped -- see onExternalSessionDetected. */
+  trackWorkspacePath(dir: string): void {
+    trackWorkspacePathInFileWatcher(dir);
+  }
+
   /** Start project-level scanning for a directory. */
   startProjectScan(
     projectDir: string,
@@ -525,13 +713,12 @@ export class AgentRuntime {
     );
   }
 
-  /** Start stale external agent check (removes agents whose JSONL files are deleted). */
+  /** Start stale external agent check (detaches agents whose JSONL files are deleted). */
   startStaleCheck(): void {
     if (this.staleCheckTimer) return;
 
     this.staleCheckTimer = startStaleExternalAgentCheck(
       this.store,
-      this.knownJsonlFiles,
       this.hooksEnabled,
     );
   }
@@ -563,14 +750,20 @@ export class AgentRuntime {
       // is live. Restoring them directly would resurrect immortal characters
       // (also skips stale entries written by older builds that persisted them).
       if (p.leadAgentId !== undefined && !p.teamName) continue;
-      try {
-        if (!fs.existsSync(p.jsonlFile)) {
+      // Archived agents don't need a live transcript to restore -- they're
+      // invisible until unarchived (requestArchivedAgents/unarchiveAgent), so
+      // skip the existence check entirely rather than treating a missing
+      // file as a transient skip.
+      if (!p.archived) {
+        try {
+          if (!fs.existsSync(p.jsonlFile)) {
+            anyEntrySkippedThisPass = true;
+            continue;
+          }
+        } catch {
           anyEntrySkippedThisPass = true;
           continue;
         }
-      } catch {
-        anyEntrySkippedThisPass = true;
-        continue;
       }
       if (this.store.has(p.id)) {
         this.knownJsonlFiles.add(p.jsonlFile);
@@ -627,11 +820,21 @@ export class AgentRuntime {
         teamUsesTmux: p.teamUsesTmux,
         palette: p.palette,
         hueShift: p.hueShift,
+        archived: p.archived,
+        archivedAt: p.archivedAt,
       };
 
       assignPaletteIfNeeded(agent, this.store);
       this.store.set(p.id, agent);
       this.knownJsonlFiles.add(p.jsonlFile);
+
+      if (p.archived) {
+        // Loaded for identity only -- no watcher, no hook routing, invisible
+        // to the office until unarchiveAgent() brings it back.
+        if (p.id > maxId) maxId = p.id;
+        console.log(`[Pixel Agents] Restored archived agent ${p.id} -> ${path.basename(p.jsonlFile)}`);
+        continue;
+      }
 
       try {
         const stat = fs.statSync(p.jsonlFile);
@@ -676,7 +879,14 @@ export class AgentRuntime {
 
   // ── Cleanup ──
 
-  /** Clean up all scanners, timers, and agents. Called on shutdown. */
+  /** Clean up all scanners, timers, and in-memory watchers. Called on
+   *  shutdown (window closing, server stopping). This must NEVER remove or
+   *  archive agents: the process is exiting, not the user closing a
+   *  character. The file on disk already reflects the last real mutation --
+   *  stopping watchers here is pure memory cleanup, not a store/persistence
+   *  operation, so every agent (and its identity) is exactly where it was
+   *  the next time this process (or another window sharing the same
+   *  persisted state) starts up. */
   dispose(): void {
     this.hookEventHandler.dispose();
     this.subagentWatch.dispose();
@@ -695,7 +905,7 @@ export class AgentRuntime {
     }
 
     for (const id of [...this.store.keys()]) {
-      this.removeAgent(id);
+      this.stopWatchersFor(id);
     }
   }
 }

@@ -18,34 +18,21 @@ import { assignPaletteIfNeeded } from '../../server/src/paletteAssigner.js';
 import { CLAUDE_TERMINAL_NAME_PREFIX } from '../../server/src/providers/hook/claude/constants.js';
 import {
   bundledProviders,
+  canOpenAgentTerminal,
   claudeProvider,
+  DEFAULT_PROVIDER_ID,
   inferProviderIdFromTranscriptPath,
 } from '../../server/src/providers/index.js';
-import { cancelPermissionTimer, cancelWaitingTimer } from '../../server/src/timerManager.js';
 import {
   readTranscriptSessionId,
   readTranscriptWorkingDirectory,
 } from '../../server/src/transcriptWorkingDirectory.js';
-import type { AgentState, PersistedAgent } from '../../server/src/types.js';
+import type { AgentState } from '../../server/src/types.js';
 
-/** Default provider id used when a caller doesn't specify one (e.g. auto-spawn,
- *  or callers written before multi-provider support). */
-export const DEFAULT_PROVIDER_ID = 'claude';
-
-/**
- * Whether the current VS Code window can open this agent's terminal surface.
- * A running terminal can be focused directly; sessions observed from another
- * window can be resumed into a newly-created local terminal when their
- * provider supports exact-session resume.
- */
-export function canOpenAgentTerminal(agent: AgentState, agents: AgentStateStore): boolean {
-  const owner =
-    agent.terminalRef || agent.leadAgentId === undefined ? agent : agents.get(agent.leadAgentId) ?? agent;
-  if (owner.terminalRef) return true;
-  if (owner.sessionId.startsWith('pending-')) return false;
-  const provider = bundledProviders.get(owner.providerId ?? DEFAULT_PROVIDER_ID) ?? claudeProvider;
-  return !!provider.buildResumeCommand;
-}
+// Re-exported for existing importers (canOpenAgentTerminal/DEFAULT_PROVIDER_ID
+// moved to server/src/providers/index.ts so AgentRuntime -- shared by VS Code
+// and standalone -- can use them too, e.g. for agentTerminalAvailability).
+export { canOpenAgentTerminal, DEFAULT_PROVIDER_ID };
 
 export function getProjectDirPath(cwd?: string, providerId: string = DEFAULT_PROVIDER_ID): string {
   // Fall back to home directory when no workspace folder is open (common on Linux/macOS
@@ -186,6 +173,7 @@ export async function launchNewTerminal(
 
   assignPaletteIfNeeded(agent, agents);
   agents.set(id, agent);
+  agents.markDirty(id);
   activeAgentIdRef.current = id;
   persistAgents();
   console.log(
@@ -301,80 +289,6 @@ export async function launchNewTerminal(
   jsonlPollTimers.set(id, pollTimer);
 }
 
-export function removeAgent(
-  agentId: number,
-  store: AgentStateStore,
-  fileWatchers: Map<number, fs.FSWatcher>,
-  pollingTimers: Map<number, ReturnType<typeof setInterval>>,
-  waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
-  permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
-  jsonlPollTimers: Map<number, ReturnType<typeof setInterval>>,
-): void {
-  const agent = store.get(agentId);
-  if (!agent) return;
-
-  // Stop JSONL poll timer
-  const jpTimer = jsonlPollTimers.get(agentId);
-  if (jpTimer) {
-    clearInterval(jpTimer);
-  }
-  jsonlPollTimers.delete(agentId);
-
-  // Stop file watching
-  fileWatchers.get(agentId)?.close();
-  fileWatchers.delete(agentId);
-  const pt = pollingTimers.get(agentId);
-  if (pt) {
-    clearInterval(pt);
-  }
-  pollingTimers.delete(agentId);
-
-  // Cancel timers
-  cancelWaitingTimer(agentId, waitingTimers);
-  cancelPermissionTimer(agentId, permissionTimers);
-
-  // Remove from store (fires agentRemoved event) and persist
-  store.delete(agentId);
-  store.persist();
-}
-
-/**
- * Reference implementation of the AgentState → PersistedAgent projection: it shows
- * exactly which fields survive a reload. Kept as the worked example for adapters that
- * persist through a StateAdapter directly; AgentStateStore.persist() is what the
- * VS Code surface calls at runtime.
- *
- * @public
- */
-export function persistAgents(agents: AgentStateStore, adapter: StateAdapter): void {
-  const persisted: PersistedAgent[] = [];
-  for (const agent of agents.values()) {
-    // Background-spawn children are derived state — never persisted (the 1s
-    // scan re-materializes them from sidecars after a restore).
-    if (agent.spawnToolUseId) continue;
-    persisted.push({
-      id: agent.id,
-      sessionId: agent.sessionId,
-      terminalName: agent.terminalRef?.name ?? '',
-      isExternal: agent.isExternal || undefined,
-      jsonlFile: agent.jsonlFile,
-      workingDirectory: agent.workingDirectory,
-      projectDir: agent.projectDir,
-      folderName: agent.folderName,
-      providerId: agent.providerId,
-      label: agent.label,
-      teamName: agent.teamName,
-      agentName: agent.agentName,
-      isTeamLead: agent.isTeamLead,
-      leadAgentId: agent.leadAgentId,
-      teamUsesTmux: agent.teamUsesTmux,
-      backgroundAgentToolIds:
-        agent.backgroundAgentToolIds.size > 0 ? [...agent.backgroundAgentToolIds] : undefined,
-    });
-  }
-  adapter.saveAgents(persisted);
-}
-
 export function restoreAgents(
   adapter: StateAdapter,
   nextAgentIdRef: { current: number },
@@ -422,23 +336,31 @@ export function restoreAgents(
     let terminal: vscode.Terminal | undefined;
     const isExternal = p.isExternal ?? false;
 
-    if (isExternal) {
-      // External agents — restore if JSONL file still exists on disk
-      try {
-        if (!fs.existsSync(p.jsonlFile)) {
+    // Archived agents don't need a live terminal or an existing transcript to
+    // restore -- they're invisible until unarchived (requestArchivedAgents/
+    // unarchiveAgent), so skip both matching requirements entirely rather
+    // than treating "no match yet" as a transient skip.
+    if (!p.archived) {
+      if (isExternal) {
+        // External agents — restore if JSONL file still exists on disk
+        try {
+          if (!fs.existsSync(p.jsonlFile)) {
+            anyEntrySkippedThisPass = true;
+            continue;
+          }
+        } catch {
           anyEntrySkippedThisPass = true;
           continue;
         }
-      } catch {
-        anyEntrySkippedThisPass = true;
-        continue;
-      }
-    } else {
-      // Terminal agents — find matching terminal by name
-      terminal = liveTerminals.find((t) => t.name === p.terminalName);
-      if (!terminal) {
-        anyEntrySkippedThisPass = true;
-        continue;
+      } else {
+        // Terminal agents — find matching terminal by name. No local match
+        // doesn't necessarily mean the terminal is gone: in a multi-window
+        // setup this agent may simply be owned by a DIFFERENT VS Code window
+        // (see server/src/agentStatePersistence.ts) -- fall through and load
+        // it as a detached identity below instead of skipping it, so
+        // archive/restore act on it correctly from any window rather than
+        // silently no-op-ing (the bug this restoreAgents change exists for).
+        terminal = liveTerminals.find((t) => t.name === p.terminalName);
       }
     }
 
@@ -513,11 +435,50 @@ export function restoreAgents(
       teamUsesTmux: p.teamUsesTmux,
       palette: p.palette,
       hueShift: p.hueShift,
+      archived: p.archived,
+      archivedAt: p.archivedAt,
     };
 
     assignPaletteIfNeeded(agent, store);
     store.set(p.id, agent);
     knownJsonlFiles.add(p.jsonlFile);
+
+    if (p.id > maxId) maxId = p.id;
+    // Extract terminal index from name like "Claude Code #3"
+    const match = p.terminalName.match(/#(\d+)$/);
+    if (match) {
+      const idx = parseInt(match[1], 10);
+      if (idx > maxIdx) maxIdx = idx;
+    }
+
+    if (p.archived) {
+      // Loaded for identity only -- no terminal to attach, no watcher, never
+      // shown in the office until unarchiveAgent() brings it back.
+      console.log(
+        `[Pixel Agents] Terminal: Agent ${p.id} - restored archived → ${path.basename(p.jsonlFile)}`,
+      );
+      continue;
+    }
+
+    if (!isExternal && !terminal) {
+      // Detached: no local terminal claimed it (see the comment above). Loaded
+      // for identity only -- no watcher, so THIS window never double-tails a
+      // transcript another window already owns. Known gap: if the missing
+      // match is actually THIS window's own terminal that VS Code hasn't
+      // finished restoring yet (a real race on full-app restart, see the
+      // "deliberately NOT re-persisting" comment below), this agent is now
+      // loaded and the top-of-loop `store.has(p.id)` guard means a later
+      // restoreAgents() call never retries the match -- it stays detached
+      // until the user re-attaches it via the existing resume/focus flow
+      // (canOpenAgentTerminal), which already handles a detached agent
+      // correctly. Accepted: a strict improvement over the previous
+      // behavior, which silently and permanently skipped it instead.
+      console.log(
+        `[Pixel Agents] Terminal: Agent ${p.id} - restored detached (no local terminal match for "${p.terminalName}")`,
+      );
+      continue;
+    }
+
     if (isExternal) {
       console.log(
         `[Pixel Agents] Terminal: Agent ${p.id} - restored external → ${path.basename(p.jsonlFile)}`,
@@ -526,14 +487,6 @@ export function restoreAgents(
       console.log(
         `[Pixel Agents] Terminal: Agent ${p.id} - restored → terminal "${p.terminalName}"`,
       );
-    }
-
-    if (p.id > maxId) maxId = p.id;
-    // Extract terminal index from name like "Claude Code #3"
-    const match = p.terminalName.match(/#(\d+)$/);
-    if (match) {
-      const idx = parseInt(match[1], 10);
-      if (idx > maxIdx) maxIdx = idx;
     }
 
     restoredProjectDir = p.projectDir;
@@ -654,7 +607,11 @@ export function sendExistingAgents(
 ): void {
   if (!webview) return;
   const agentIds: number[] = [];
-  for (const id of agents.keys()) {
+  for (const [id, agent] of agents) {
+    // Archived agents stay in the store (see AgentStateStore.setArchived) but
+    // are never part of the office view -- they only surface via
+    // requestArchivedAgents/archivedAgents.
+    if (agent.archived) continue;
     agentIds.push(id);
   }
   agentIds.sort((a, b) => a - b);
@@ -672,6 +629,7 @@ export function sendExistingAgents(
   const labels: Record<number, string> = {};
   const terminalAvailability: Record<number, boolean> = {};
   for (const [id, agent] of agents) {
+    if (agent.archived) continue;
     const saved = savedSeats[id];
     agentMeta[id] = {
       palette: saved?.palette ?? agent.palette,

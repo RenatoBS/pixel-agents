@@ -30,6 +30,7 @@ const debug = process.env.PIXEL_AGENTS_DEBUG !== '0';
 import type { HookProvider } from '../../core/src/provider.js';
 import type { TeamProvider } from '../../core/src/teamProvider.js';
 import type { ITerminalAdapter } from '../../core/src/terminalAdapter.js';
+import * as agentCandidates from './agentCandidates.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import {
   CLEAR_IDLE_THRESHOLD_MS,
@@ -45,7 +46,7 @@ import {
 import { seedContextUsage } from './contextUsage.js';
 import type { DismissalTracker } from './dismissalTracker.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
-import { pathsMatch } from './pathKey.js';
+import { PathSet, pathsMatch, toPathKey } from './pathKey.js';
 import type { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer, clearAgentActivity } from './timerManager.js';
 import { getHookProvider, processTranscriptLine } from './transcriptParser.js';
@@ -89,6 +90,18 @@ let agentRemovalCallback: ((id: number) => void) | null = null;
 /** Register the agent removal callback. Called by PixelAgentsViewProvider. */
 export function setAgentRemovalCallback(cb: typeof agentRemovalCallback): void {
   agentRemovalCallback = cb;
+}
+
+/** Agent detach callback (AgentRuntime.detachAgent) -- for a terminal/process
+ *  that died or a JSONL transcript that disappeared on its own, none of which
+ *  is a user decision to close the character. Distinct from
+ *  agentRemovalCallback: detach keeps the agent's identity (in the store,
+ *  on disk); it never deletes anything. */
+let agentDetachCallback: ((id: number) => void) | null = null;
+
+/** Register the agent detach callback. Called by AgentRuntime. */
+export function setAgentDetachCallback(cb: typeof agentDetachCallback): void {
+  agentDetachCallback = cb;
 }
 
 /** Dependencies for per-agent /clear detection in readNewLines polling.
@@ -276,6 +289,38 @@ export function isTrackedProjectDir(dir: string): boolean {
   // Case-insensitive fallback for Windows (drive letter casing: c:\ vs C:\)
   for (const tracked of trackedProjectDirs) {
     if (pathsMatch(tracked, dir)) return true;
+  }
+  return false;
+}
+
+/** Raw workspace/cwd paths currently open in this process (NOT provider-specific
+ *  storage dirs -- those live in trackedProjectDirs above). A provider whose
+ *  getSessionDirs() collapses every workspace into the same storage directory
+ *  (Codex: sessionDirsAreWorkspaceScoped === false, partitions by date instead
+ *  of by project) makes isTrackedProjectDir() true for that provider's sessions
+ *  regardless of which workspace they actually came from -- once ANY Codex
+ *  session has been scanned once, the shared date directory is "tracked" for
+ *  the rest of the process, and every other Codex session on the machine that
+ *  day passes the same check. isTrackedWorkspacePath() checks the session's own
+ *  cwd against the workspaces this process actually has open instead. */
+const trackedWorkspacePaths = new PathSet();
+
+/** Register a raw workspace/cwd path as tracked -- distinct from the
+ *  provider-storage dirs ensureProjectScan() registers in trackedProjectDirs. */
+export function trackWorkspacePath(dir: string): void {
+  trackedWorkspacePaths.add(dir);
+}
+
+/** True when `cwd` is a tracked workspace path, or a subdirectory of one (a
+ *  session can run from a subfolder of the open workspace root). Used instead
+ *  of isTrackedProjectDir() for providers whose storage directory isn't
+ *  workspace-scoped -- see HookProvider.sessionDirsAreWorkspaceScoped. */
+export function isTrackedWorkspacePath(cwd: string): boolean {
+  if (trackedWorkspacePaths.has(cwd)) return true;
+  const key = toPathKey(cwd);
+  // PathSet iterates canonical keys, not the original spellings (see its class doc).
+  for (const tracked of trackedWorkspacePaths) {
+    if (key.startsWith(tracked + path.sep)) return true;
   }
   return false;
 }
@@ -500,12 +545,13 @@ export function scanForNewJsonlFiles(
     }
   }
 
-  // Clean up orphaned agents whose terminals have been closed (skip external agents)
+  // A terminal whose process exited on its own never affects the character's
+  // identity -- only detach it (skip external agents, which have no terminal).
   for (const [id, agent] of agents) {
     if (agent.isExternal) continue;
     if (agent.terminalRef && agent.terminalRef.exitStatus !== undefined) {
-      console.log(`[Pixel Agents] Watcher: Agent ${id} - terminal closed, cleaning up orphan`);
-      agentRemovalCallback?.(id);
+      console.log(`[Pixel Agents] Watcher: Agent ${id} - terminal closed, detaching (identity kept)`);
+      agentDetachCallback?.(id);
     }
   }
 }
@@ -1126,6 +1172,92 @@ export function scanAllTeammateFiles(
  * Thinner wrapper than filesystem-based adoptExternalSession: hooks provide
  * transcript_path and cwd directly, no scanning needed.
  */
+/**
+ * Reconcile a hook's SessionStart with a placeholder agent from a
+ * just-launched terminal, if one exists. Cursor/Codex don't support a
+ * caller-chosen session id (HookProvider.usesCallerAssignedSessionId is
+ * falsy for them), so launchNewTerminal seeds a temporary
+ * `pending-<providerId>-*` id and creates the character immediately; the
+ * CLI's own real session id only becomes known here, via the SessionStart
+ * hook. Without this check, the placeholder would sit inert forever (its
+ * fake id never matches another event again) while a *second* agent gets
+ * created on every launch -- a visible duplicate character, and the real
+ * one wouldn't have a terminalRef either.
+ *
+ * This is a Launch completing, not a newly-detected external session -- the
+ * user already asked for this agent to exist here, so it must NOT go
+ * through the candidate-confirmation flow (see agentCandidates.ts). Callers
+ * check this FIRST and only propose a candidate when it returns false.
+ *
+ * Returns true if a placeholder was found and reconciled (caller is done);
+ * false if there was none (caller should treat this as a genuine detection).
+ */
+export function reconcilePendingLaunchFromHook(
+  sessionId: string,
+  transcriptPath: string | undefined,
+  cwd: string,
+  knownJsonlFiles: Set<string>,
+  agents: AgentStateStore,
+  fileWatchers: Map<number, fs.FSWatcher>,
+  pollingTimers: Map<number, ReturnType<typeof setInterval>>,
+  waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
+  permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
+  persistAgents: () => void,
+  onAgentCreated?: (agent: AgentState) => void,
+  providerId?: string,
+): boolean {
+  if (!providerId) return false;
+  const marker = `pending-${providerId}-`;
+  const placeholder = [...agents.values()]
+    .filter((a) => !a.hookDelivered && a.sessionId.startsWith(marker))
+    .sort((a, b) => a.id - b.id)[0];
+  if (!placeholder) return false;
+
+  placeholder.sessionId = sessionId;
+  placeholder.providerId = providerId;
+  placeholder.workingDirectory ??= cwd;
+  placeholder.folderName =
+    folderNameResolver?.({ cwd, projectDir: transcriptPath ? path.dirname(transcriptPath) : undefined }) ??
+    (cwd ? path.basename(cwd) : placeholder.folderName);
+  placeholder.hookDelivered = true;
+  if (transcriptPath && !placeholder.jsonlFile) {
+    knownJsonlFiles.add(transcriptPath);
+    placeholder.jsonlFile = transcriptPath;
+    placeholder.fileOffset = 0; // session just started -- nothing meaningful to skip
+    placeholder.hooksOnly = undefined; // upgrade: real JSONL tailing now available
+    startFileWatching(
+      placeholder.id,
+      transcriptPath,
+      agents,
+      fileWatchers,
+      pollingTimers,
+      waitingTimers,
+      permissionTimers,
+    );
+    readNewLines(placeholder.id, agents, waitingTimers, permissionTimers);
+  }
+  // The placeholder's real identity (sessionId, providerId, folderName) just
+  // resolved -- this window's edit, must win any cross-window merge.
+  agents.markDirty(placeholder.id);
+  persistAgents();
+  if (debug) {
+    console.log(
+      `[Pixel Agents] Hook: Agent ${placeholder.id} - reconciled placeholder session -> ${sessionId.slice(0, 8)}...`,
+    );
+  }
+  onAgentCreated?.(placeholder);
+  return true;
+}
+
+/**
+ * Perform the actual adoption of a session Pixel Agents did not launch --
+ * creates a real AgentState from hook-supplied identity. Callers must check
+ * reconcilePendingLaunchFromHook() first (a Launch completing is not this).
+ * As of the candidate-confirmation flow (agentCandidates.ts), this is no
+ * longer called automatically from a hook -- it's invoked once the user
+ * accepts the corresponding candidate (see the future acceptAgentCandidate
+ * client message handler), using the fields AgentCandidate carried.
+ */
 export function adoptExternalSessionFromHook(
   sessionId: string,
   transcriptPath: string | undefined,
@@ -1142,54 +1274,6 @@ export function adoptExternalSessionFromHook(
   onAgentCreated?: (agent: AgentState) => void,
   providerId?: string,
 ): void {
-  // Reconcile with a placeholder agent from a just-launched terminal. Cursor/Codex
-  // don't support a caller-chosen session id (HookProvider.usesCallerAssignedSessionId
-  // is falsy for them), so launchNewTerminal seeds a temporary `pending-<providerId>-*`
-  // id and creates the character immediately; the CLI's own real session id only
-  // becomes known here, via the SessionStart hook. Without this check, the placeholder
-  // would sit inert forever (its fake id never matches another event again) while a
-  // *second*, real agent gets created below on every launch -- a visible duplicate
-  // character, and the real one wouldn't have a terminalRef either.
-  if (providerId) {
-    const marker = `pending-${providerId}-`;
-    const placeholder = [...agents.values()]
-      .filter((a) => !a.hookDelivered && a.sessionId.startsWith(marker))
-      .sort((a, b) => a.id - b.id)[0];
-    if (placeholder) {
-      placeholder.sessionId = sessionId;
-      placeholder.providerId = providerId;
-      placeholder.workingDirectory ??= cwd;
-      placeholder.folderName =
-        folderNameResolver?.({ cwd, projectDir: transcriptPath ? path.dirname(transcriptPath) : undefined }) ??
-        (cwd ? path.basename(cwd) : placeholder.folderName);
-      placeholder.hookDelivered = true;
-      if (transcriptPath && !placeholder.jsonlFile) {
-        knownJsonlFiles.add(transcriptPath);
-        placeholder.jsonlFile = transcriptPath;
-        placeholder.fileOffset = 0; // session just started -- nothing meaningful to skip
-        placeholder.hooksOnly = undefined; // upgrade: real JSONL tailing now available
-        startFileWatching(
-          placeholder.id,
-          transcriptPath,
-          agents,
-          fileWatchers,
-          pollingTimers,
-          waitingTimers,
-          permissionTimers,
-        );
-        readNewLines(placeholder.id, agents, waitingTimers, permissionTimers);
-      }
-      persistAgents();
-      if (debug) {
-        console.log(
-          `[Pixel Agents] Hook: Agent ${placeholder.id} - reconciled placeholder session -> ${sessionId.slice(0, 8)}...`,
-        );
-      }
-      onAgentCreated?.(placeholder);
-      return;
-    }
-  }
-
   if (transcriptPath) {
     // File-based provider (Claude, Codex): adopt with JSONL file watching
     // Guard: don't adopt if file is already tracked by an agent
@@ -1482,14 +1566,19 @@ export function startExternalSessionScanning(
 export function scanExternalDir(
   projectDir: string,
   knownJsonlFiles: Set<string>,
-  nextAgentIdRef: { current: number },
+  // Unused since the candidate-confirmation flow replaced this scanner's direct
+  // adoptExternalSession() call with agentCandidates.propose() -- kept
+  // (underscore-prefixed) rather than removed because the future
+  // acceptAgentCandidate wiring will need them again to perform the real
+  // adoption once a candidate found here is accepted.
+  _nextAgentIdRef: { current: number },
   agents: AgentStateStore,
-  fileWatchers: Map<number, fs.FSWatcher>,
-  pollingTimers: Map<number, ReturnType<typeof setInterval>>,
-  waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
-  permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
+  _fileWatchers: Map<number, fs.FSWatcher>,
+  _pollingTimers: Map<number, ReturnType<typeof setInterval>>,
+  _waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
+  _permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
 
-  persistAgents: () => void,
+  _persistAgents: () => void,
   /** True when hooks are delivering. Only then does the hook-driven fast-attach
    *  own teammate sessions; with hooks off this scan IS their discovery path. */
   hooksEnabledRef?: { current: boolean },
@@ -1633,20 +1722,23 @@ export function scanExternalDir(
     }
 
     knownJsonlFiles.add(file);
-    console.log(`[Pixel Agents] Watcher: detected external session ${path.basename(file)}`);
-    adoptExternalSession(
-      file,
-      projectDir,
-      nextAgentIdRef,
-      agents,
-      fileWatchers,
-      pollingTimers,
-      waitingTimers,
-      permissionTimers,
-      persistAgents,
-      undefined,
+    console.log(`[Pixel Agents] Watcher: candidate session detected ${path.basename(file)}`);
+    // Was a direct adoptExternalSession() call before the candidate-confirmation
+    // flow -- now only proposed, and only created for real once the user
+    // accepts it (see agentCandidates.ts and the acceptAgentCandidate client
+    // message handler). nextAgentIdRef/persistAgents are unused here as a
+    // result -- kept as parameters so this signature still matches its caller
+    // and accept()'s use of the same underlying adoption function.
+    const folderName =
+      folderNameResolver?.({ cwd: projectDir, projectDir }) ?? folderNameFromProjectDir(path.basename(projectDir));
+    const candidate = agentCandidates.propose({
       providerId,
-    );
+      sessionId: readTranscriptSessionId(file, providerId) ?? path.basename(file, '.jsonl'),
+      transcriptPath: file,
+      cwd: projectDir,
+      folderName,
+    });
+    if (candidate) agents.broadcast({ type: 'agentCandidateDetected', ...agentCandidates.toSummary(candidate) });
   }
 }
 
@@ -1684,14 +1776,19 @@ function legacyGlobalSessions(
  *  so nested Cursor and date-partitioned Codex transcripts are discoverable. */
 export function scanGlobalProjectDirs(
   knownJsonlFiles: Set<string>,
-  nextAgentIdRef: { current: number },
+  // Unused since the candidate-confirmation flow replaced this scanner's direct
+  // adoptExternalSession() call with agentCandidates.propose() -- kept
+  // (underscore-prefixed) rather than removed because the future
+  // acceptAgentCandidate wiring will need them again to perform the real
+  // adoption once a candidate found here is accepted.
+  _nextAgentIdRef: { current: number },
   agents: AgentStateStore,
-  fileWatchers: Map<number, fs.FSWatcher>,
-  pollingTimers: Map<number, ReturnType<typeof setInterval>>,
-  waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
-  permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
+  _fileWatchers: Map<number, fs.FSWatcher>,
+  _pollingTimers: Map<number, ReturnType<typeof setInterval>>,
+  _waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
+  _permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
 
-  persistAgents: () => void,
+  _persistAgents: () => void,
 ): void {
   const now = Date.now();
   for (const provider of hookProviders.values()) {
@@ -1751,22 +1848,22 @@ export function scanGlobalProjectDirs(
         folderNameFromProjectDir(path.basename(workingDirectory ?? projectDir));
       knownJsonlFiles.add(file);
       console.log(
-        `[Pixel Agents] Watcher: detected global session ${path.basename(file)} (${folderName})`,
+        `[Pixel Agents] Watcher: candidate global session detected ${path.basename(file)} (${folderName})`,
       );
-      adoptExternalSession(
-        file,
-        projectDir,
-        nextAgentIdRef,
-        agents,
-        fileWatchers,
-        pollingTimers,
-        waitingTimers,
-        permissionTimers,
-        persistAgents,
+      // Was a direct adoptExternalSession() call before the candidate-confirmation
+      // flow -- now only proposed, and only created for real once the user
+      // accepts it (see agentCandidates.ts). nextAgentIdRef/persistAgents are
+      // unused here as a result -- kept as parameters so this signature still
+      // matches its caller and accept()'s use of the same underlying adoption
+      // function.
+      const candidate = agentCandidates.propose({
+        providerId: provider.id,
+        sessionId: readTranscriptSessionId(file, provider.id) ?? path.basename(file, '.jsonl'),
+        transcriptPath: file,
+        cwd: workingDirectory,
         folderName,
-        provider.id,
-        workingDirectory,
-      );
+      });
+      if (candidate) agents.broadcast({ type: 'agentCandidateDetected', ...agentCandidates.toSummary(candidate) });
     }
   }
 }
@@ -1777,7 +1874,6 @@ export function scanGlobalProjectDirs(
  */
 export function startStaleExternalAgentCheck(
   agents: AgentStateStore,
-  knownJsonlFiles: Set<string>,
   hooksEnabledRef?: { current: boolean },
 ): ReturnType<typeof setInterval> {
   return setInterval(() => {
@@ -1786,28 +1882,28 @@ export function startStaleExternalAgentCheck(
     const toRemove: number[] = [];
 
     for (const [id, agent] of agents) {
-      if (!agent.isExternal) continue;
+      if (!agent.isExternal || agent.archived) continue;
 
-      // Only despawn if the JSONL file has been deleted from disk.
+      // Only act if the JSONL file has been deleted from disk.
       // Inactive external agents stay alive so they can resume when
       // the session continues (e.g., claude --resume).
       try {
         fs.statSync(agent.jsonlFile);
         // File still exists — keep the agent alive regardless of mtime
       } catch {
-        // File deleted — remove agent
+        // File deleted -- not a user decision, so only detach: the
+        // character keeps its identity, just loses its live connection.
         toRemove.push(id);
       }
     }
 
     for (const id of toRemove) {
-      const agent = agents.get(id);
-      if (agent) {
-        // Remove from knownJsonlFiles so the file can be re-adopted if it becomes active again
-        knownJsonlFiles.delete(agent.jsonlFile);
-      }
-      console.log(`[Pixel Agents] Watcher: Agent ${id} - removing stale external agent`);
-      agentRemovalCallback?.(id);
+      // Deliberately NOT touching knownJsonlFiles here: the agent stays in
+      // the store pointing at this same jsonlFile (see AgentRuntime.detachAgent),
+      // so if the file reappears it must still resolve to this same character
+      // instead of being re-adopted as a brand-new one.
+      console.log(`[Pixel Agents] Watcher: Agent ${id} - transcript gone, detaching (identity kept)`);
+      agentDetachCallback?.(id);
     }
   }, EXTERNAL_STALE_CHECK_INTERVAL_MS);
 }

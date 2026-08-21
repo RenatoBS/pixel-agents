@@ -13,8 +13,11 @@ interface BottomToolbarProps {
   onToggleEditMode: () => void;
   isSettingsOpen: boolean;
   onToggleSettings: () => void;
-  isUsageOpen: boolean;
-  onToggleUsage: () => void;
+  isCharactersOpen: boolean;
+  onToggleCharacters: () => void;
+  isDiscoveredSessionsOpen: boolean;
+  onToggleDiscoveredSessions: () => void;
+  pendingCandidateCount: number;
   workspaceFolders: WorkspaceFolder[];
 }
 
@@ -32,8 +35,11 @@ export function BottomToolbar({
   onToggleEditMode,
   isSettingsOpen,
   onToggleSettings,
-  isUsageOpen,
-  onToggleUsage,
+  isCharactersOpen,
+  onToggleCharacters,
+  isDiscoveredSessionsOpen,
+  onToggleDiscoveredSessions,
+  pendingCandidateCount,
   workspaceFolders,
 }: BottomToolbarProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -106,9 +112,14 @@ export function BottomToolbar({
     onToggleEditMode();
   };
 
-  const handleToggleUsage = () => {
+  const handleToggleCharacters = () => {
     setIsMenuOpen(false);
-    onToggleUsage();
+    onToggleCharacters();
+  };
+
+  const handleToggleDiscoveredSessions = () => {
+    setIsMenuOpen(false);
+    onToggleDiscoveredSessions();
   };
 
   const handleToggleSettings = () => {
@@ -126,6 +137,14 @@ export function BottomToolbar({
             className={isMenuOpen ? 'bg-accent-bright' : 'bg-accent hover:bg-accent-bright'}
           >
             Menu
+            {pendingCandidateCount > 0 && (
+              <span
+                className="absolute -top-6 -right-6 min-w-14 h-14 px-2 flex items-center justify-center rounded-none border-2 border-border bg-warning text-2xs text-white leading-none"
+                title={`${pendingCandidateCount} session${pendingCandidateCount === 1 ? '' : 's'} awaiting confirmation`}
+              >
+                {pendingCandidateCount}
+              </span>
+            )}
           </Button>
           <Dropdown isOpen={isMenuOpen} className="min-w-160">
             {/* Hide launch options in standalone browser mode (no terminal to interact with) */}
@@ -140,8 +159,24 @@ export function BottomToolbar({
             <DropdownItem onClick={handleToggleEditMode} className={isEditMode ? 'bg-active-bg' : ''}>
               Layout
             </DropdownItem>
-            <DropdownItem onClick={handleToggleUsage} className={isUsageOpen ? 'bg-active-bg' : ''}>
-              Usage
+            <DropdownItem
+              onClick={handleToggleCharacters}
+              className={isCharactersOpen ? 'bg-active-bg' : ''}
+            >
+              Characters
+            </DropdownItem>
+            <DropdownItem
+              onClick={handleToggleDiscoveredSessions}
+              className={isDiscoveredSessionsOpen ? 'bg-active-bg' : ''}
+            >
+              <span className="flex items-center justify-between gap-8">
+                Discovered Sessions
+                {pendingCandidateCount > 0 && (
+                  <span className="text-2xs text-white bg-warning rounded-none px-4 leading-tight">
+                    {pendingCandidateCount}
+                  </span>
+                )}
+              </span>
             </DropdownItem>
             <DropdownItem
               onClick={handleToggleSettings}

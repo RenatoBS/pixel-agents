@@ -15,6 +15,7 @@ vi.mock('vscode', () => ({
 }));
 
 import type { HookProvider } from '../../core/src/provider.js';
+import { list as listCandidates, resetAllCandidates } from '../src/agentCandidates.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import {
   DISMISSED_COOLDOWN_MS,
@@ -85,6 +86,10 @@ describe('fileWatcher dismissal state', () => {
 
     tracker = new DismissalTracker();
     setDismissalTracker(tracker);
+    // agentCandidates' pending map is module-level (shared across the whole
+    // process) -- reset it so a candidate proposed by one test can't leak
+    // into (or get deduped/cooled-down against) the next.
+    resetAllCandidates();
 
     knownJsonlFiles = new PathSet();
     nextAgentIdRef = { current: 1 };
@@ -121,22 +126,24 @@ describe('fileWatcher dismissal state', () => {
       expect(tracker.isDismissed(file)).toBe(true); // still within cooldown
     });
 
-    it('expires dismissal and allows adoption after cooldown', () => {
+    it('expires dismissal and allows proposing a candidate again after cooldown', () => {
       const file = writeJsonlFile('sess-1.jsonl', '{"type":"assistant"}\n');
       // Dismissed just over the cooldown boundary.
       tracker.dismiss(file, Date.now() - DISMISSED_COOLDOWN_MS - 1_000);
 
       runExternalScan();
 
-      expect(agents.size).toBe(1);
+      expect(agents.size).toBe(0);
+      expect(listCandidates()).toHaveLength(1);
       expect(tracker.isDismissed(file)).toBe(false); // expired
     });
 
-    it('leaves non-dismissed, recently-modified files adoptable', () => {
+    it('leaves non-dismissed, recently-modified files proposable', () => {
       writeJsonlFile('sess-1.jsonl', '{"type":"assistant"}\n');
       // No dismissal entry at all.
       runExternalScan();
-      expect(agents.size).toBe(1);
+      expect(agents.size).toBe(0);
+      expect(listCandidates()).toHaveLength(1);
     });
   });
 
@@ -164,17 +171,17 @@ describe('fileWatcher dismissal state', () => {
       expect(agents.size).toBe(0);
     });
 
-    it('does NOT prevent adoption of sibling files in the same dir', () => {
+    it('does NOT prevent proposing a candidate for sibling files in the same dir', () => {
       const blocked = writeJsonlFile('old.jsonl', '{"type":"assistant"}\n');
       writeJsonlFile('new.jsonl', '{"type":"assistant"}\n');
       tracker.permanentlyDismiss(blocked);
 
       runExternalScan();
 
-      // Only the un-blocked file adopts.
-      expect(agents.size).toBe(1);
-      const adopted = [...agents.values()][0];
-      expect(adopted.jsonlFile).toContain('new.jsonl');
+      // Only the un-blocked file is proposed.
+      expect(agents.size).toBe(0);
+      expect(listCandidates()).toHaveLength(1);
+      expect(listCandidates()[0].transcriptPath).toContain('new.jsonl');
     });
   });
 
@@ -237,22 +244,26 @@ describe('fileWatcher dismissal state', () => {
       expect(tracker.hasPendingClear(file)).toBe(true);
     });
 
-    it('second tick: /clear file is cleared from pending and adopted', () => {
+    it('second tick: /clear file is cleared from pending and proposed as a candidate', () => {
       const file = writeJsonlFile('sess-clear.jsonl', clearJsonl);
 
       runExternalScan(); // first tick -> pending
-      runExternalScan(); // second tick -> adopt
+      runExternalScan(); // second tick -> propose
 
-      expect(agents.size).toBe(1);
+      // Scanners propose a candidate instead of adopting directly -- nothing
+      // is created in AgentStateStore until the user accepts it.
+      expect(agents.size).toBe(0);
+      expect(listCandidates()).toHaveLength(1);
       expect(tracker.hasPendingClear(file)).toBe(false);
     });
 
-    it('non-/clear file adopts on first tick (no pending delay)', () => {
+    it('non-/clear file proposes a candidate on first tick (no pending delay)', () => {
       writeJsonlFile('sess-plain.jsonl', '{"type":"assistant"}\n');
 
       runExternalScan();
 
-      expect(agents.size).toBe(1);
+      expect(agents.size).toBe(0);
+      expect(listCandidates()).toHaveLength(1);
     });
   });
 
@@ -337,10 +348,12 @@ describe('fileWatcher dismissal state', () => {
       }
     });
 
-    it('still adopts a teammate session when hooks are OFF', () => {
+    it('still proposes a candidate for a teammate session when hooks are OFF', () => {
       // Hooks off = no fast-attach, so this scan is the ONLY discovery path for
       // tmux teammates. Guarding on team tags without checking hooks state broke
-      // the hooks-off matrix specs: the teammate was never adopted at all.
+      // the hooks-off matrix specs: the teammate was never proposed at all.
+      // (Falls to the generic candidate path -- team discovery only short-circuits
+      // when the lead is tracked, see the test above.)
       setTeamProvider(claudeTeamProvider);
       try {
         const teamName = 'session-abc12345';
@@ -362,14 +375,14 @@ describe('fileWatcher dismissal state', () => {
 
         runExternalScan(false);
 
-        const adopted = [...agents.values()].map((a) => path.basename(a.jsonlFile));
-        expect(adopted).toContain('cccccccc-3333-4333-8333-e2e000000003.jsonl');
+        const proposed = listCandidates().map((c) => path.basename(c.transcriptPath ?? ''));
+        expect(proposed).toContain('cccccccc-3333-4333-8333-e2e000000003.jsonl');
       } finally {
         setTeamProvider(null as unknown as Parameters<typeof setTeamProvider>[0]);
       }
     });
 
-    it('still adopts an orphan team session whose lead is not tracked', () => {
+    it('still proposes a candidate for an orphan team session whose lead is not tracked', () => {
       setTeamProvider(claudeTeamProvider);
       try {
         writeJsonlFile(
@@ -379,8 +392,8 @@ describe('fileWatcher dismissal state', () => {
 
         runExternalScan(true);
 
-        const adopted = [...agents.values()].map((a) => path.basename(a.jsonlFile));
-        expect(adopted).toEqual(['bbbbbbbb-2222-4222-8222-e2e000000002.jsonl']);
+        const proposed = listCandidates().map((c) => path.basename(c.transcriptPath ?? ''));
+        expect(proposed).toEqual(['bbbbbbbb-2222-4222-8222-e2e000000002.jsonl']);
       } finally {
         setTeamProvider(null as unknown as Parameters<typeof setTeamProvider>[0]);
       }
@@ -388,7 +401,7 @@ describe('fileWatcher dismissal state', () => {
   });
 
   describe('startExternalSessionScanning: hooks mode workspace discovery', () => {
-    it('adopts workspace JSONL sessions when hooks and Watch All Sessions are both enabled', () => {
+    it('proposes workspace JSONL sessions as candidates when hooks and Watch All Sessions are both enabled', () => {
       vi.useFakeTimers();
       const projectScanTimerRef: { current: ReturnType<typeof setInterval> | null } = {
         current: null,
@@ -432,10 +445,12 @@ describe('fileWatcher dismissal state', () => {
       if (projectScanTimerRef.current) clearInterval(projectScanTimerRef.current);
       vi.useRealTimers();
 
-      expect(agents.size).toBe(1);
-      const adopted = [...agents.values()][0];
-      expect(adopted.jsonlFile).toBe(path.join(projectDir, 'workspace-session.jsonl'));
-      expect(adopted.isExternal).toBe(true);
+      // Proposed as a candidate, not adopted directly -- nothing created in
+      // AgentStateStore until the user accepts it.
+      expect(agents.size).toBe(0);
+      expect(listCandidates()).toHaveLength(1);
+      const proposed = listCandidates()[0];
+      expect(proposed.transcriptPath).toBe(path.join(projectDir, 'workspace-session.jsonl'));
     });
 
     it('does not steal a replacement transcript while an agent awaits reassignment', () => {
@@ -457,8 +472,11 @@ describe('fileWatcher dismissal state', () => {
 
       agents.get(1)!.pendingClear = false;
       runExternalScan();
-      expect(agents.size).toBe(2);
+      // The replacement is now proposable -- as a candidate, not a second
+      // agent. agents.size stays 1 (only the original, hand-seeded agent).
+      expect(agents.size).toBe(1);
       expect(knownJsonlFiles.has(replacementFile)).toBe(true);
+      expect(listCandidates().some((c) => c.transcriptPath === replacementFile)).toBe(true);
     });
 
     it('honors a dismissal recorded under a different path spelling', () => {
@@ -605,15 +623,15 @@ describe('fileWatcher dismissal state', () => {
           () => {},
         );
 
-        expect([...agents.values()].map((agent) => agent.providerId).sort()).toEqual([
-          'codex',
-          'cursor',
-        ]);
-        const codexAgent = [...agents.values()].find((agent) => agent.providerId === 'codex');
-        expect(codexAgent?.workingDirectory).toBe('/workspace/codex-project');
+        // Proposed as candidates, not adopted directly -- nothing created in
+        // AgentStateStore until the user accepts one.
+        expect(agents.size).toBe(0);
+        expect(listCandidates().map((c) => c.providerId).sort()).toEqual(['codex', 'cursor']);
+        const codexCandidate = listCandidates().find((c) => c.providerId === 'codex');
+        expect(codexCandidate?.cwd).toBe('/workspace/codex-project');
         // A host may map the cwd to a user-facing WorkspaceFolder.name; in
         // either case it must not fall back to Codex's date-storage directory.
-        expect(codexAgent?.folderName).not.toBe('19');
+        expect(codexCandidate?.folderName).not.toBe('19');
       } finally {
         if (projectScanTimerRef.current) clearInterval(projectScanTimerRef.current);
       }

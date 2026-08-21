@@ -75,9 +75,7 @@ export const BUTTON_ICON_COLOR = '#fff';
 export const CANVAS_FALLBACK_TILE_COLOR = '#444';
 export const CANVAS_ERROR_TILE_COLOR = '#FF00FF';
 export const WALL_COLOR = '#3A3A5C';
-// Provider badge colors -- see PROVIDER_BADGE_STYLES (renderer.ts) for the
-// letter each one pairs with in the Usage modal's per-provider badges. These
-// double as the agent name label color (providerLabelColor below).
+// Provider badge colors -- the agent name label color (providerLabelColor below).
 export const PROVIDER_BADGE_CLAUDE_BG = '#f97316';
 export const PROVIDER_BADGE_CURSOR_BG = '#7c3aed';
 export const PROVIDER_BADGE_CODEX_BG = '#10a37f';
@@ -282,12 +280,10 @@ export const CONTEXT_GAUGE_COLOR_WARN = '#ffcc00';
 export const CONTEXT_GAUGE_COLOR_DANGER = '#ff8800';
 export const CONTEXT_GAUGE_COLOR_CRITICAL = '#ff2222';
 export const CONTEXT_GAUGE_BG = '#222';
-/** Wider/taller gauge for the Usage modal's list rows (vs. the compact
- *  in-office overlay bar above each character). */
-export const USAGE_GAUGE_HEIGHT_PX = 10;
-/** Polling interval while the Usage modal is open — picks up fresh
- *  officeState.characters data pushed in by agentContextUsage messages,
- *  matching DebugView's diagnostics-polling pattern. */
+/** Polling interval for a modal reading imperative officeState.characters
+ *  data (not React state) while open — matches DebugView's
+ *  diagnostics-polling pattern. Used by CharactersModal's active-agents
+ *  section to pick up agentContextUsage-driven changes as they arrive. */
 export const USAGE_MODAL_POLL_MS = 1000;
 
 // ── Agent Hover Tooltip ──────────────────────────────────────

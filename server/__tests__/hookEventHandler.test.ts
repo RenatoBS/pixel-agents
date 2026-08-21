@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { list as listCandidates,propose as proposeCandidate, resetAllCandidates } from '../src/agentCandidates.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import { HookEventHandler } from '../src/hookEventHandler.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
@@ -68,6 +69,10 @@ describe('HookEventHandler', () => {
       new Map([[claudeProvider.id, claudeProvider]]),
       new SessionRouter(),
     );
+  });
+
+  afterEach(() => {
+    resetAllCandidates();
   });
 
   // ── PermissionRequest ───────────────────────────────────────
@@ -461,6 +466,20 @@ describe('HookEventHandler', () => {
 
     // No agent created, no messages
     expect(mockWebview.messages).toHaveLength(0);
+  });
+
+  it('SessionEnd for a session that already became a candidate drops it and broadcasts agentCandidateDismissed', () => {
+    const candidate = proposeCandidate({ sessionId: 'candidate-sess' })!;
+
+    handler.handleEvent('claude', {
+      hook_event_name: 'SessionEnd',
+      session_id: 'candidate-sess',
+      reason: 'other',
+    });
+
+    expect(listCandidates()).toHaveLength(0);
+    const dismissed = mockWebview.messages.find((m) => m.type === 'agentCandidateDismissed');
+    expect(dismissed).toEqual({ type: 'agentCandidateDismissed', candidateId: candidate.id });
   });
 
   // ── PreToolUse / PostToolUse ─────────────────────────────────

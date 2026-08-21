@@ -1,5 +1,7 @@
 import { DEFAULT_ZOOM, ZOOM_MAX, ZOOM_MIN } from '../../core/src/constants.js';
 import { resendAgentActivity } from './agentActivityResend.js';
+import { buildArchivedAgentSummaries } from './agentArchive.js';
+import * as agentCandidates from './agentCandidates.js';
 import { buildAgentDiagnostics } from './agentDiagnostics.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
@@ -8,6 +10,7 @@ import { readConfig, writeConfig } from './configPersistence.js';
 import { HUE_SHIFT_MAX_DEG, PALETTE_COUNT } from './constants.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
 import { bundledProviders, claudeProvider } from './providers/index.js';
+import { isMainAgent } from './teamUtils.js';
 
 type WsSend = (message: Record<string, unknown>) => void;
 
@@ -74,13 +77,21 @@ export function handleClientMessage(
       break;
 
     case 'closeAgent': {
-      // Standalone agents are always external (no terminal), so mirror the VS
-      // Code external-agent branch: dismiss the file (so the external scanner
-      // doesn't re-adopt it) then remove. removeAgent fires the agentRemoved
-      // store event, which httpServer maps to an agentClosed broadcast.
       const id = msg.id as number;
       const agent = store.get(id);
-      if (agent && runtime) {
+      if (!agent || !runtime) break;
+      // Archiving is main-agent only (decision: teammates/sub-agents keep
+      // today's lifecycle, governed by their team, not by the user closing
+      // them individually from Pixel Agents). archiveAgent fires the
+      // agentArchived store event, which httpServer maps to an agentClosed
+      // broadcast -- the webview's "character disappears" behavior is
+      // unchanged, only the server-side identity handling differs.
+      if (isMainAgent(agent)) {
+        runtime.archiveAgent(id);
+      } else {
+        // Standalone teammates/sub-agents are always external (no terminal):
+        // mirror the previous behavior -- dismiss the file (so the external
+        // scanner doesn't re-adopt it) then remove for real.
         runtime.dismissalTracker.dismiss(agent.jsonlFile);
         runtime.removeAgent(id);
       }
@@ -93,6 +104,7 @@ export function handleClientMessage(
       if (!agent) break;
       const raw = typeof msg.label === 'string' ? msg.label.trim() : '';
       agent.label = raw || undefined;
+      store.markDirty(id);
       store.persist();
       store.broadcast({ type: 'agentLabel', id, label: agent.label ?? '' });
       break;
@@ -104,6 +116,7 @@ export function handleClientMessage(
       const providerId = typeof msg.providerId === 'string' ? msg.providerId : '';
       if (!agent || !bundledProviders.has(providerId)) break;
       agent.providerId = providerId;
+      store.markDirty(id);
       store.persist();
       store.broadcast({ type: 'agentProvider', id, providerId });
       break;
@@ -113,6 +126,48 @@ export function handleClientMessage(
       // Point-to-point reply to the requesting socket (NOT a broadcast).
       send({ type: 'agentDiagnostics', agents: buildAgentDiagnostics(store) });
       break;
+
+    case 'requestArchivedAgents':
+      // Point-to-point reply to the requesting socket (NOT a broadcast).
+      send({ type: 'archivedAgents', agents: buildArchivedAgentSummaries(store) });
+      break;
+
+    case 'unarchiveAgent': {
+      const id = msg.id as number;
+      const agent = store.get(id);
+      if (!agent || !agent.archived || !runtime) break;
+      runtime.unarchiveAgent(id);
+      break;
+    }
+
+    case 'removeArchivedAgent': {
+      const id = msg.id as number;
+      const agent = store.get(id);
+      // Archived-only guard: this is a permanent delete, unlike
+      // unarchiveAgent -- never let it reach a live agent.
+      if (!agent || !agent.archived || !runtime) break;
+      runtime.removeAgent(id);
+      break;
+    }
+
+    case 'requestAgentCandidates':
+      // Point-to-point reply to the requesting socket (NOT a broadcast).
+      send({ type: 'agentCandidates', candidates: agentCandidates.list().map(agentCandidates.toSummary) });
+      break;
+
+    case 'acceptAgentCandidate': {
+      const candidateId = msg.candidateId as string;
+      if (!candidateId || !runtime) break;
+      runtime.acceptCandidate(candidateId);
+      break;
+    }
+
+    case 'dismissAgentCandidate': {
+      const candidateId = msg.candidateId as string;
+      if (!candidateId || !runtime) break;
+      runtime.dismissCandidate(candidateId);
+      break;
+    }
 
     case 'saveLayout':
       if (msg.layout) {
@@ -145,6 +200,7 @@ export function handleClientMessage(
               meta.palette < paletteCount
             ) {
               agent.palette = meta.palette;
+              store.markDirty(id);
             }
             if (
               meta.hueShift !== undefined &&
@@ -153,6 +209,7 @@ export function handleClientMessage(
               meta.hueShift <= HUE_SHIFT_MAX_DEG
             ) {
               agent.hueShift = meta.hueShift;
+              store.markDirty(id);
             }
           }
         }
@@ -350,6 +407,10 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   const persistedSeats = adapter?.loadSeats() ?? {};
   const agentMeta: Record<number, { palette?: number; hueShift?: number; seatId?: string }> = {};
   for (const [id, agent] of store) {
+    // Archived agents stay in the store (see AgentStateStore.setArchived) but
+    // are never part of the office view -- they only surface via
+    // requestArchivedAgents/archivedAgents.
+    if (agent.archived) continue;
     agentIds.push(id);
     if (agent.folderName) {
       folderNames[id] = agent.folderName;

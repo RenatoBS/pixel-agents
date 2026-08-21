@@ -15,6 +15,17 @@ import type { AgentState } from './types.js';
  * `session_id`. Hooks route to it directly; no redirection needed.
  */
 
+/** Is this a top-level agent (Launch created it directly), as opposed to a
+ *  teammate or sub-agent spawned by one? Replaces the duplicated inline
+ *  check `agent.leadAgentId === undefined && !agent.agentName` (a teammate
+ *  always has both set; a plain sub-agent only lives in the shadow store and
+ *  is never checked here). Not team-specific like the helpers below, but
+ *  colocated with them since it exists for the same reason: one definition
+ *  instead of copies that can silently drift apart. */
+export function isMainAgent(agent: AgentState): boolean {
+  return agent.leadAgentId === undefined && !agent.agentName;
+}
+
 /** Is this agent an inline teammate (non-tmux) of the given lead? */
 export function isInlineTeammateOf(agent: AgentState, leadId: number): boolean {
   return agent.leadAgentId === leadId && !agent.teamUsesTmux;

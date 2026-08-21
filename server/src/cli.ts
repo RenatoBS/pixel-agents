@@ -205,6 +205,10 @@ async function main(): Promise<void> {
     // startExternalScanning's own project-dir arg is vestigial (it scans every
     // dir startProjectScan has registered); any one call starts the shared timer.
     const cwd = process.cwd();
+    // Register the raw cwd (not a provider storage dir) so isTrackedWorkspacePath()
+    // can recognize sessions from providers whose storage directory isn't
+    // workspace-scoped (Codex) -- see AgentRuntime.trackWorkspacePath's doc comment.
+    runtime.trackWorkspacePath(cwd);
     let firstProjectDir: string | undefined;
     for (const provider of bundledProviders.values()) {
       const dirs = provider.getSessionDirs?.(cwd);

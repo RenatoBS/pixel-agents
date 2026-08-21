@@ -34,9 +34,6 @@ import {
   HEADLESS_CHARACTER_ALPHA,
   HOVERED_OUTLINE_ALPHA,
   OUTLINE_Z_SORT_OFFSET,
-  PROVIDER_BADGE_CLAUDE_BG,
-  PROVIDER_BADGE_CODEX_BG,
-  PROVIDER_BADGE_CURSOR_BG,
   ROTATE_BUTTON_BG,
   SEAT_AVAILABLE_COLOR,
   SEAT_BUSY_COLOR,
@@ -348,20 +345,6 @@ interface ZDrawable {
   zY: number;
   draw: (ctx: CanvasRenderingContext2D) => void;
 }
-
-// ── Provider badge ──────────────────────────────────────────────
-//
-// Per-CLI colored square + letter, kept only for the Usage modal's
-// per-provider badges (webview-ui/src/components/UsageModal.tsx). It used to
-// also render on the top-right corner of each character's sprite, but that
-// on-canvas badge was removed in favor of the name label above the
-// character, which already carries the same provider color (see
-// providerLabelColor in constants.ts).
-export const PROVIDER_BADGE_STYLES: Record<string, { bg: string; letter: string }> = {
-  claude: { bg: PROVIDER_BADGE_CLAUDE_BG, letter: 'A' }, // Anthropic, orange
-  cursor: { bg: PROVIDER_BADGE_CURSOR_BG, letter: 'C' }, // Cursor, purple
-  codex: { bg: PROVIDER_BADGE_CODEX_BG, letter: 'G' }, // GPT/Codex, green
-};
 
 /** @internal */
 export function renderScene(

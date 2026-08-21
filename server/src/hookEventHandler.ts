@@ -1,6 +1,7 @@
 import * as path from 'path';
 
 import type { AgentEvent, HookProvider } from '../../core/src/provider.js';
+import * as agentCandidates from './agentCandidates.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import { SESSION_END_GRACE_MS } from './constants.js';
 import type { SessionRouter } from './sessionRouter.js';
@@ -280,6 +281,15 @@ export class HookEventHandler {
           `[Pixel Agents] Hook: SessionEnd discarded pending external session ${event.session_id.slice(0, 8)}...`,
         );
       return;
+    }
+    // If SessionEnd arrives for a session that already progressed past "pending"
+    // into an AgentCandidate awaiting user confirmation (see agentCandidates.ts),
+    // drop it silently -- the session ended before the user decided, so there's
+    // nothing left to confirm. No-op if this session_id was never a candidate.
+    if (normEvent.kind === 'sessionEnd') {
+      for (const candidateId of agentCandidates.dropForSession(event.session_id)) {
+        this.agents.broadcast({ type: 'agentCandidateDismissed', candidateId });
+      }
     }
 
     // If a confirmation event arrives for a pending external session, create the agent first

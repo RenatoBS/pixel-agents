@@ -86,6 +86,13 @@ components:
         - $ref: '#/components/schemas/ExistingAgents'
         - $ref: '#/components/schemas/AgentLabel'
         - $ref: '#/components/schemas/AgentProvider'
+        - $ref: '#/components/schemas/ArchivedAgents'
+        - $ref: '#/components/schemas/AgentUnarchived'
+        - $ref: '#/components/schemas/AgentTerminalAvailability'
+        # Agent candidates (detected, not yet confirmed by the user)
+        - $ref: '#/components/schemas/AgentCandidateDetected'
+        - $ref: '#/components/schemas/AgentCandidateDismissed'
+        - $ref: '#/components/schemas/AgentCandidates'
         # Agent status / tool activity
         - $ref: '#/components/schemas/AgentStatus'
         - $ref: '#/components/schemas/AgentToolStart'
@@ -148,6 +155,12 @@ components:
         - $ref: '#/components/schemas/RequestDiagnostics'
         - $ref: '#/components/schemas/OpenAgentSummary'
         - $ref: '#/components/schemas/OpenAgentTranscript'
+        - $ref: '#/components/schemas/RequestArchivedAgents'
+        - $ref: '#/components/schemas/UnarchiveAgent'
+        - $ref: '#/components/schemas/RemoveArchivedAgent'
+        - $ref: '#/components/schemas/RequestAgentCandidates'
+        - $ref: '#/components/schemas/AcceptAgentCandidate'
+        - $ref: '#/components/schemas/DismissAgentCandidate'
       discriminator: type
 
     # ── Server message variants ────────────────────────────────────
@@ -791,6 +804,142 @@ components:
           items:
             type: object
 
+    ArchivedAgentSummary:
+      description: One archived main agent, as listed in archivedAgents.
+      type: object
+      additionalProperties: false
+      required: [id, providerId, archivedAt]
+      properties:
+        id:
+          type: integer
+        label:
+          type: string
+        folderName:
+          type: string
+        providerId:
+          type: string
+        isExternal:
+          type: boolean
+        archivedAt:
+          type: integer
+          description: Timestamp (ms since epoch) when this agent was archived.
+
+    ArchivedAgents:
+      description: Snapshot of archived main agents (response to requestArchivedAgents).
+      type: object
+      additionalProperties: false
+      required: [type, agents]
+      properties:
+        type:
+          const: archivedAgents
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ArchivedAgentSummary'
+
+    AgentUnarchived:
+      description: A previously archived main agent was restored back to the office.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: agentUnarchived
+        id:
+          type: integer
+        folderName:
+          type: string
+        isExternal:
+          type: boolean
+        terminalAvailable:
+          type: boolean
+          description: Whether this agent can be focused in an integrated terminal now or resumed into one in this window.
+        palette:
+          type: integer
+        hueShift:
+          type: integer
+        providerId:
+          type: string
+        label:
+          type: string
+
+    AgentTerminalAvailability:
+      description: |
+        An already-visible agent's terminal focusability changed (e.g. its terminal
+        was closed outside Pixel Agents, or it became resumable again). Distinct from
+        agentClosed: the character stays in the office either way.
+      type: object
+      additionalProperties: false
+      required: [type, id, available]
+      properties:
+        type:
+          const: agentTerminalAvailability
+        id:
+          type: integer
+        available:
+          type: boolean
+
+    AgentCandidateSummary:
+      description: One session detected but not yet confirmed by the user, as listed in agentCandidates.
+      type: object
+      additionalProperties: false
+      required: [candidateId, detectedAt]
+      properties:
+        candidateId:
+          type: string
+        providerId:
+          type: string
+        folderName:
+          type: string
+        detectedAt:
+          type: integer
+          description: Timestamp (ms since epoch) when this session was first detected.
+
+    AgentCandidateDetected:
+      description: |
+        A session Pixel Agents did not launch was detected (via hook or scan) and is
+        awaiting user confirmation -- replaces silent automatic adoption.
+      type: object
+      additionalProperties: false
+      required: [type, candidateId, detectedAt]
+      properties:
+        type:
+          const: agentCandidateDetected
+        candidateId:
+          type: string
+        providerId:
+          type: string
+        folderName:
+          type: string
+        detectedAt:
+          type: integer
+
+    AgentCandidateDismissed:
+      description: |
+        A pending candidate was removed -- either the user dismissed it, or its
+        session ended before a decision was made.
+      type: object
+      additionalProperties: false
+      required: [type, candidateId]
+      properties:
+        type:
+          const: agentCandidateDismissed
+        candidateId:
+          type: string
+
+    AgentCandidates:
+      description: Snapshot of sessions awaiting user confirmation (response to requestAgentCandidates).
+      type: object
+      additionalProperties: false
+      required: [type, candidates]
+      properties:
+        type:
+          const: agentCandidates
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentCandidateSummary'
+
     # ── Client message variants ────────────────────────────────────
 
     WebviewReady:
@@ -1091,6 +1240,73 @@ components:
       properties:
         type:
           const: requestDiagnostics
+
+    RequestArchivedAgents:
+      description: Request the list of archived main agents (server responds with archivedAgents).
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: requestArchivedAgents
+
+    UnarchiveAgent:
+      description: Restore a previously archived main agent back to the office.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: unarchiveAgent
+        id:
+          type: integer
+
+    RemoveArchivedAgent:
+      description: |
+        Permanently delete an archived main agent's identity -- unlike
+        unarchiveAgent, this cannot be undone. No-op if the agent isn't
+        archived (guards against removing a live agent through this message).
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: removeArchivedAgent
+        id:
+          type: integer
+
+    RequestAgentCandidates:
+      description: Request the list of sessions awaiting user confirmation (server responds with agentCandidates).
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: requestAgentCandidates
+
+    AcceptAgentCandidate:
+      description: Confirm a detected session as a real agent -- performs the actual adoption.
+      type: object
+      additionalProperties: false
+      required: [type, candidateId]
+      properties:
+        type:
+          const: acceptAgentCandidate
+        candidateId:
+          type: string
+
+    DismissAgentCandidate:
+      description: |
+        Reject a detected session -- discarded with a cooldown so it isn't
+        immediately re-proposed by the next scan tick.
+      type: object
+      additionalProperties: false
+      required: [type, candidateId]
+      properties:
+        type:
+          const: dismissAgentCandidate
+        candidateId:
+          type: string
 
     OpenAgentSummary:
       description: >-
