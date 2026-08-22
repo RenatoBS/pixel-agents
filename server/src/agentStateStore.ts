@@ -58,6 +58,16 @@ export class AgentStateStore {
    *  cleared) by persist(): only these ids get a fresh updatedAt stamp, so an
    *  agent this window never touched keeps whatever clock it already had. */
   private readonly dirty = new Set<number>();
+  /** Ids explicitly removed via delete() since the last persist() -- a real
+   *  tombstone, not just "absent from this window's Map". Consumed (and
+   *  cleared) by persist(): normally an id missing from `local` but present
+   *  in `lastDiskSnapshot` is kept verbatim (another window may just not have
+   *  synced it in yet), but a ended-up-here id must NOT be resurrected from
+   *  disk -- this window just deleted it on purpose (removeAgent). Without
+   *  this, removeArchivedAgent's delete would be undone by the very persist()
+   *  call meant to write it, because lastDiskSnapshot still had the old
+   *  (pre-delete) entry. */
+  private readonly pendingDeletes = new Set<number>();
   /** Cache of the last known on-disk state, by id -- seeded from the adapter
    *  in setAdapter() and refreshed by agentStatePersistence.ts's watcher on
    *  every external change it reads. persist()'s merge uses this to know
@@ -157,6 +167,7 @@ export class AgentStateStore {
   delete(id: number): boolean {
     const existed = this.agents.delete(id);
     if (existed) {
+      this.pendingDeletes.add(id);
       this.emitter.emit('agentRemoved', id);
     }
     return existed;
@@ -286,8 +297,9 @@ export class AgentStateStore {
       merged.push(localWins ? localAgent : disk);
     }
     for (const [id, disk] of this.lastDiskSnapshot) {
-      if (!local.has(id)) merged.push(disk);
+      if (!local.has(id) && !this.pendingDeletes.has(id)) merged.push(disk);
     }
+    this.pendingDeletes.clear();
 
     this.adapter.saveAgents(merged);
     this.lastDiskSnapshot = new Map(merged.map((a) => [a.id, a]));
