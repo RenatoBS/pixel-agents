@@ -365,24 +365,16 @@ export function ensureProjectScan(
   // containing every workspace's sessions; seeding it would mark all those
   // sessions "known" before Watch All Sessions can discover them.
   if (getFileWatcherHookProvider(providerId)?.sessionDirsAreWorkspaceScoped !== false) {
-    try {
-      const files = fs
-        .readdirSync(projectDir)
-        .filter((f) => f.endsWith('.jsonl'))
-        .map((f) => path.join(projectDir, f));
-      for (const f of files) {
-        // Seed all files and track mtime. External scanner detects --resume
-        // by comparing current mtime to seeded mtime (changed = new writes).
-        knownJsonlFiles.add(f);
-        try {
-          const stat = fs.statSync(f);
-          dismissalTracker!.seedMtime(f, stat.mtimeMs);
-        } catch {
-          /* ignore */
-        }
+    for (const f of listWorkspaceTranscripts(projectDir, providerId)) {
+      // Seed all files and track mtime. External scanner detects --resume
+      // by comparing current mtime to seeded mtime (changed = new writes).
+      knownJsonlFiles.add(f);
+      try {
+        const stat = fs.statSync(f);
+        dismissalTracker!.seedMtime(f, stat.mtimeMs);
+      } catch {
+        /* ignore */
       }
-    } catch {
-      /* dir may not exist yet */
     }
   }
 
@@ -450,15 +442,8 @@ export function scanForNewJsonlFiles(
   onAgentCreated?: (agent: AgentState) => void,
   providerId?: string,
 ): void {
-  let files: string[];
-  try {
-    files = fs
-      .readdirSync(projectDir)
-      .filter((f) => f.endsWith('.jsonl'))
-      .map((f) => path.join(projectDir, f));
-  } catch {
-    return;
-  }
+  const files = listWorkspaceTranscripts(projectDir, providerId);
+  if (files.length === 0) return;
 
   for (const file of files) {
     if (knownJsonlFiles.has(file)) continue;
@@ -658,6 +643,22 @@ function getFileWatcherHookProvider(providerId?: string): HookProvider | undefin
     return hookProviders.get(providerId);
   }
   return hookProviders.values().next().value;
+}
+
+/** Transcripts in a workspace session directory. Uses the provider's nested
+ *  listing when present (Cursor: `<dir>/<uuid>/<uuid>.jsonl`); otherwise
+ *  `*.jsonl` in the directory's first level (Claude). */
+function listWorkspaceTranscripts(projectDir: string, providerId?: string): string[] {
+  const listed = getFileWatcherHookProvider(providerId)?.listWorkspaceSessions?.(projectDir);
+  if (listed) return listed;
+  try {
+    return fs
+      .readdirSync(projectDir)
+      .filter((f) => f.endsWith('.jsonl'))
+      .map((f) => path.join(projectDir, f));
+  } catch {
+    return [];
+  }
 }
 
 /** Agent Teams (and background-agent classification) are Claude-only today,
@@ -1585,15 +1586,8 @@ export function scanExternalDir(
   /** Provider that owns this directory's transcript format. */
   providerId?: string,
 ): void {
-  let files: string[];
-  try {
-    files = fs
-      .readdirSync(projectDir)
-      .filter((f) => f.endsWith('.jsonl'))
-      .map((f) => path.join(projectDir, f));
-  } catch {
-    return;
-  }
+  const files = listWorkspaceTranscripts(projectDir, providerId);
+  if (files.length === 0) return;
 
   const now = Date.now();
 

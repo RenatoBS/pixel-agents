@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
@@ -60,10 +61,18 @@ describe('cursorProvider', () => {
         ),
       );
     });
-    it('returns the projects root for getAllSessionRoots', () => {
-      const roots = cursorProvider.getAllSessionRoots?.();
-      expect(roots?.length).toBe(1);
-      expect(roots?.[0]).toMatch(/\.cursor[/\\]projects$/);
+    it('lists nested <uuid>/<uuid>.jsonl transcripts in a workspace session dir', () => {
+      const sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-cursor-sessions-'));
+      try {
+        const sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+        fs.mkdirSync(path.join(sessionDir, sessionId));
+        const transcript = path.join(sessionDir, sessionId, `${sessionId}.jsonl`);
+        fs.writeFileSync(transcript, '{}\n');
+        fs.mkdirSync(path.join(sessionDir, 'empty-session'));
+        expect(cursorProvider.listWorkspaceSessions?.(sessionDir)).toEqual([transcript]);
+      } finally {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+      }
     });
   });
 

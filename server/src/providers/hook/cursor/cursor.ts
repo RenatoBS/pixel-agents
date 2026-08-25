@@ -110,6 +110,23 @@ function getAllSessionRoots(): string[] {
   return [path.join(os.homedir(), '.cursor', 'projects')];
 }
 
+/** Cursor nests each transcript one level below the agent-transcripts dir:
+ *  `<sessionDir>/<uuid>/<uuid>.jsonl`. Workspace scanners that only list
+ *  `*.jsonl` in sessionDir itself never see these files. */
+function listWorkspaceSessions(sessionDir: string): string[] {
+  const sessions: string[] = [];
+  try {
+    for (const session of fs.readdirSync(sessionDir, { withFileTypes: true })) {
+      if (!session.isDirectory()) continue;
+      const transcriptPath = path.join(sessionDir, session.name, `${session.name}.jsonl`);
+      if (fs.existsSync(transcriptPath)) sessions.push(transcriptPath);
+    }
+  } catch {
+    // Missing or empty agent-transcripts dir is normal before the first Agent run.
+  }
+  return sessions;
+}
+
 function getGlobalSessions(): Array<{ transcriptPath: string; projectDir: string }> {
   const sessions: Array<{ transcriptPath: string; projectDir: string }> = [];
   for (const root of getAllSessionRoots()) {
@@ -117,14 +134,8 @@ function getGlobalSessions(): Array<{ transcriptPath: string; projectDir: string
       for (const project of fs.readdirSync(root, { withFileTypes: true })) {
         if (!project.isDirectory()) continue;
         const projectDir = path.join(root, project.name, 'agent-transcripts');
-        try {
-          for (const session of fs.readdirSync(projectDir, { withFileTypes: true })) {
-            if (!session.isDirectory()) continue;
-            const transcriptPath = path.join(projectDir, session.name, `${session.name}.jsonl`);
-            if (fs.existsSync(transcriptPath)) sessions.push({ transcriptPath, projectDir });
-          }
-        } catch {
-          // Some project folders have no agent transcripts yet. Keep scanning.
+        for (const transcriptPath of listWorkspaceSessions(projectDir)) {
+          sessions.push({ transcriptPath, projectDir });
         }
       }
     } catch {
@@ -326,6 +337,7 @@ export const cursorProvider: HookProvider = {
   getSessionDirs,
   getAllSessionRoots,
   getGlobalSessions,
+  listWorkspaceSessions,
   sessionFilePattern: '*.jsonl',
   buildLaunchCommand,
   buildResumeCommand,

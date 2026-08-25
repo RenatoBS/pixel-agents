@@ -36,6 +36,7 @@ import {
 } from '../src/fileWatcher.js';
 import { PathSet } from '../src/pathKey.js';
 import { claudeTeamProvider } from '../src/providers/hook/claude/claudeTeamProvider.js';
+import { cursorProvider } from '../src/providers/hook/cursor/cursor.js';
 import type { AgentState } from '../src/types.js';
 
 /**
@@ -712,6 +713,137 @@ describe('fileWatcher dismissal state', () => {
         () => {},
       );
       expect(agents.size).toBe(1);
+    });
+  });
+
+  describe('Cursor nested workspace transcripts', () => {
+    function writeNestedCursorTranscript(sessionId: string, content: string): {
+      transcriptsDir: string;
+      file: string;
+    } {
+      const transcriptsDir = path.join(tmpDir, 'agent-transcripts');
+      fs.mkdirSync(path.join(transcriptsDir, sessionId), { recursive: true });
+      const file = path.join(transcriptsDir, sessionId, `${sessionId}.jsonl`);
+      fs.writeFileSync(file, content);
+      return { transcriptsDir, file };
+    }
+
+    it('proposes a recently-modified nested transcript as a candidate', () => {
+      const transcriptsDir = path.join(tmpDir, 'agent-transcripts');
+      fs.mkdirSync(transcriptsDir, { recursive: true });
+      setHookProviders(new Map([['cursor', cursorProvider]]));
+      const projectScanTimerRef = { current: null as ReturnType<typeof setInterval> | null };
+      try {
+        ensureProjectScan(
+          transcriptsDir,
+          knownJsonlFiles,
+          projectScanTimerRef,
+          { current: null },
+          nextAgentIdRef,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          () => {},
+          undefined,
+          { current: true },
+          'cursor',
+        );
+
+        const { file } = writeNestedCursorTranscript('session-1', '{"type":"assistant"}\n');
+        scanExternalDir(
+          transcriptsDir,
+          knownJsonlFiles,
+          nextAgentIdRef,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          () => {},
+          { current: true },
+          'cursor',
+        );
+
+        expect(agents.size).toBe(0);
+        expect(listCandidates()).toHaveLength(1);
+        expect(listCandidates()[0].providerId).toBe('cursor');
+        expect(listCandidates()[0].transcriptPath).toBe(file);
+      } finally {
+        if (projectScanTimerRef.current) clearInterval(projectScanTimerRef.current);
+      }
+    });
+
+    it('does not propose a nested transcript older than EXTERNAL_ACTIVE_THRESHOLD_MS', () => {
+      const { transcriptsDir, file } = writeNestedCursorTranscript(
+        'session-old',
+        '{"type":"assistant"}\n',
+      );
+      const stale = Date.now() - EXTERNAL_ACTIVE_THRESHOLD_MS - 1_000;
+      fs.utimesSync(file, stale / 1000, stale / 1000);
+
+      setHookProviders(new Map([['cursor', cursorProvider]]));
+      scanExternalDir(
+        transcriptsDir,
+        knownJsonlFiles,
+        nextAgentIdRef,
+        agents,
+        fileWatchers,
+        pollingTimers,
+        waitingTimers,
+        permissionTimers,
+        () => {},
+        { current: false },
+        'cursor',
+      );
+
+      expect(listCandidates()).toHaveLength(0);
+    });
+
+    it('does not re-propose a nested transcript already seeded at startup', () => {
+      const { transcriptsDir, file } = writeNestedCursorTranscript(
+        'session-seeded',
+        '{"type":"assistant"}\n',
+      );
+      setHookProviders(new Map([['cursor', cursorProvider]]));
+      const projectScanTimerRef = { current: null as ReturnType<typeof setInterval> | null };
+      try {
+        ensureProjectScan(
+          transcriptsDir,
+          knownJsonlFiles,
+          projectScanTimerRef,
+          { current: null },
+          nextAgentIdRef,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          () => {},
+          undefined,
+          { current: true },
+          'cursor',
+        );
+        expect(knownJsonlFiles.has(file)).toBe(true);
+
+        scanExternalDir(
+          transcriptsDir,
+          knownJsonlFiles,
+          nextAgentIdRef,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          () => {},
+          { current: true },
+          'cursor',
+        );
+        expect(listCandidates()).toHaveLength(0);
+      } finally {
+        if (projectScanTimerRef.current) clearInterval(projectScanTimerRef.current);
+      }
     });
   });
 

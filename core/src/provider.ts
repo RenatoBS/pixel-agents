@@ -134,6 +134,13 @@ export interface HookProvider {
    *  nested or date-partitioned layout use this instead of exposing storage
    *  assumptions to the shared runtime. */
   getGlobalSessions?(): Array<{ transcriptPath: string; projectDir: string }>;
+  /** Enumerate transcripts inside one workspace session directory returned by
+   *  getSessionDirs(). The workspace scanners (scanExternalDir, ensureProjectScan
+   *  seeding, scanForNewJsonlFiles) default to `*.jsonl` in that directory's
+   *  first level — Claude's layout. Providers that nest files (Cursor:
+   *  `<dir>/<uuid>/<uuid>.jsonl`) implement this so those sessions still show
+   *  up in Discovered Sessions. Undefined = use the flat `*.jsonl` listing. */
+  listWorkspaceSessions?(sessionDir: string): string[];
   /** Whether a transcript found by Watch All Sessions represents a real, live
    *  session worth adopting as an agent character. Some CLIs write transcript
    *  files that aren't live sessions at all -- e.g. Codex Desktop bulk-imports
