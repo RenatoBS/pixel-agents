@@ -751,8 +751,7 @@ export function OfficeCanvas({
       // No agent hit — check seat click while agent is selected
       if (officeState.selectedAgentId !== null) {
         const selectedCh = officeState.characters.get(officeState.selectedAgentId);
-        // Skip seat reassignment for sub-agents
-        if (selectedCh && !selectedCh.isSubagent) {
+        if (selectedCh) {
           const tile = screenToTile(e.clientX, e.clientY);
           if (tile) {
             const seatId = officeState.getSeatAtTile(tile.col, tile.row);
@@ -770,7 +769,7 @@ export function OfficeCanvas({
                   officeState.reassignSeat(officeState.selectedAgentId, seatId);
                   officeState.selectedAgentId = null;
                   officeState.cameraFollowId = null;
-                  // Persist seat assignments (exclude sub-agents)
+                  // Transient sub-agent seats are omitted from the persisted payload.
                   transport.send({ type: 'saveAgentSeats', seats: officeState.getAgentSeatsPayload() });
                   return;
                 }

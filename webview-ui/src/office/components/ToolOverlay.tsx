@@ -137,7 +137,7 @@ export function ToolOverlay({
                   style={{
                     transform: `translateY(-${AGENT_LABEL_VERTICAL_LIFT_PX}px)`,
                     fontWeight: 'bold',
-                    fontSize: '24px',
+                    fontSize: '22px',
                     color: providerLabelColor(ch.providerId),
                     backgroundColor: AGENT_NAME_LABEL_BACKGROUND,
                     border: AGENT_NAME_LABEL_BORDER,
@@ -214,7 +214,7 @@ export function ToolOverlay({
                   transform: 'translateX(-50%)',
                   marginBottom: AGENT_LABEL_PANEL_GAP_PX + AGENT_LABEL_PANEL_VERTICAL_LIFT_PX,
                   fontWeight: 'bold',
-                  fontSize: '24px',
+                  fontSize: '22px',
                   color: providerLabelColor(ch.providerId),
                   backgroundColor: AGENT_NAME_LABEL_BACKGROUND,
                   border: AGENT_NAME_LABEL_BORDER,
