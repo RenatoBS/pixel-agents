@@ -74,6 +74,8 @@ export interface RuntimeLifecycleCallbacks {
   onAgentRemoved?: (agentId: number, agent: AgentState) => void;
   /** Called when a teammate is removed. */
   onTeammateRemoved?: (teammateId: number, agent: AgentState, source: string) => void;
+  /** A + Agent launch just learned its real session id (Cursor/Codex). */
+  onPendingLaunchReconciled?: (agent: AgentState) => void;
 }
 
 export class AgentRuntime {
@@ -290,6 +292,8 @@ export class AgentRuntime {
           if (!resolvedTranscriptPath && provider?.resolveTranscriptPath && adoptedAgentId !== undefined) {
             this.retryResolveTranscriptPath(adoptedAgentId, sessionId, cwd, provider, 1);
           }
+          const launched = adoptedAgentId !== undefined ? this.store.get(adoptedAgentId) : undefined;
+          if (launched) this.lifecycleCallbacks.onPendingLaunchReconciled?.(launched);
           return;
         }
 

@@ -241,8 +241,38 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
     // Create shared runtime (owns timer Maps, scanners, hook handler, dismissal tracker)
     this.runtime = new AgentRuntime(this.store, bundledProviders);
+    this.runtime.setLifecycleCallbacks({
+      onPendingLaunchReconciled: (agent) => {
+        void this.revealAgentConversation(agent, true);
+      },
+    });
 
     this.initServer();
+  }
+
+  /** Open this agent's native conversation UI. Cursor/Codex may still have a
+   *  pending-* session id; reveal the companion UI anyway so Open extension
+   *  never dumps the user into the CLI terminal. */
+  private async revealAgentConversation(
+    agent: AgentState,
+    fallbackToTerminal: boolean,
+  ): Promise<boolean> {
+    const providerId =
+      agent.providerId ??
+      inferProviderIdFromTranscriptPath(agent.jsonlFile) ??
+      DEFAULT_PROVIDER_ID;
+    if (!agent.providerId) {
+      agent.providerId = providerId;
+      this.store.persist();
+    }
+    if (agent.sessionId.startsWith('pending-')) {
+      const opened = await tryOpenCompanionConversation(providerId, 'new');
+      if (!opened && fallbackToTerminal) this.showAgentTerminal(agent);
+      return opened;
+    }
+    const opened = await tryOpenCompanionConversation(providerId, 'focus', agent.sessionId);
+    if (!opened && fallbackToTerminal) this.showAgentTerminal(agent);
+    return opened;
   }
 
   private get extensionUri(): vscode.Uri {
@@ -467,17 +497,20 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           message.palette as number | undefined,
           message.hueShift as number | undefined,
         );
+        const launched: AgentState[] = [];
         for (const [id, agent] of this.store) {
           if (!prevAgentIds.has(id)) {
             this.runtime.registerAgent(agent.sessionId, id);
+            launched.push(agent);
           }
         }
-        const openedCompanion = await tryOpenCompanionConversation(providerId, 'new');
-        if (!openedCompanion) {
-          for (const [id, agent] of this.store) {
-            if (!prevAgentIds.has(id)) {
-              this.showAgentTerminal(agent);
-            }
+        // Claude already has its session id at spawn. Cursor/Codex still have a
+        // pending-* placeholder; reveal the companion UI anyway (Composer /
+        // Codex panel) rather than the CLI terminal.
+        for (const agent of launched) {
+          const opened = await this.revealAgentConversation(agent, false);
+          if (!opened && !agent.sessionId.startsWith('pending-')) {
+            this.showAgentTerminal(agent);
           }
         }
       } else if (message.type === 'focusAgent') {
@@ -500,18 +533,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             // Legacy persisted agents may predate providerId. Infer it from
             // their transcript before revealing a companion UI so a Codex or
             // Cursor conversation never falls through to Claude.
-            const providerId =
-              agent.providerId ??
-              inferProviderIdFromTranscriptPath(agent.jsonlFile) ??
-              DEFAULT_PROVIDER_ID;
-            if (!agent.providerId) {
-              agent.providerId = providerId;
-              this.store.persist();
-            }
-            const opened = await tryOpenCompanionConversation(
-              providerId,
-              'focus',
-            );
+            const opened = await this.revealAgentConversation(agent, false);
             if (opened) return;
           }
           this.showAgentTerminal(agent);

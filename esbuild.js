@@ -80,6 +80,12 @@ const esbuildProblemMatcherPlugin = {
         console.error(`    ${location.file}:${location.line}:${location.column}:`);
       });
       console.log('[watch] build finished');
+      // Keep the Cursor/VS Code install in lockstep with dist/ so Reload Window
+      // picks up host changes without a VSIX round-trip. Must run after the
+      // "build finished" line so the watch problem matcher can complete.
+      if (watch && result.errors.length === 0) {
+        syncInstalledExtension();
+      }
     });
   },
 };
@@ -111,6 +117,7 @@ async function main() {
     copyAssets();
     buildHooks();
     await buildCli();
+    syncInstalledExtension();
   }
 }
 
@@ -130,6 +137,19 @@ async function buildCli() {
   });
   if (!production) {
     console.log('[build] CLI bundled: dist/cli.mjs');
+  }
+}
+
+/** Copy dist/ into ~/.cursor (and ~/.vscode) installs. Never throws. */
+function syncInstalledExtension() {
+  try {
+    require('child_process').execFileSync(
+      process.execPath,
+      [path.join(__dirname, 'scripts', 'sync-installed-extension.mjs')],
+      { stdio: 'inherit' },
+    );
+  } catch (err) {
+    console.warn(`[sync-installed] skipped: ${err.message}`);
   }
 }
 

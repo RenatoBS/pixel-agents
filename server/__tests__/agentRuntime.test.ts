@@ -283,6 +283,55 @@ describe('AgentRuntime -- transcript path retry (lazy CLI-written transcript fil
     expect(agent.hooksOnly).toBeUndefined();
   });
 
+  it('notifies when a pending launch learns its real session id', () => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-reconcile-cb-'));
+    const lazyProvider = makeLazyProvider(path.join(tmpRoot, 'session.jsonl'));
+    store = new AgentStateStore();
+    runtime = new AgentRuntime(store, new Map([[lazyProvider.id, lazyProvider]]));
+    const onPendingLaunchReconciled = vi.fn();
+    runtime.setLifecycleCallbacks({ onPendingLaunchReconciled });
+    runtime.startProjectScan(lazyProvider.getSessionDirs!(tmpRoot)[0], undefined, lazyProvider.id);
+
+    store.set(1, {
+      id: 1,
+      sessionId: 'pending-lazy-cli-11111111-1111-1111-1111-111111111111',
+      isExternal: false,
+      hookDelivered: false,
+      providerId: 'lazy-cli',
+      jsonlFile: '',
+      fileOffset: 0,
+      lineBuffer: '',
+      hooksOnly: true,
+      projectDir: tmpRoot,
+      activeToolIds: new Set(),
+      activeToolStatuses: new Map(),
+      activeToolNames: new Map(),
+      activeSubagentToolIds: new Map(),
+      activeSubagentToolNames: new Map(),
+      backgroundAgentToolIds: new Set(),
+      isWaiting: false,
+      permissionSent: false,
+      hadToolsInTurn: false,
+      lastDataAt: 0,
+      linesProcessed: 0,
+      seenUnknownRecordTypes: new Set(),
+    } as AgentState);
+
+    runtime.handleHookEvent('lazy-cli', {
+      hook_event_name: 'SessionStart',
+      session_id: 'lazy-sess-ready',
+      source: 'startup',
+      cwd: tmpRoot,
+    });
+    runtime.handleHookEvent('lazy-cli', {
+      hook_event_name: 'Stop',
+      session_id: 'lazy-sess-ready',
+    });
+
+    expect(onPendingLaunchReconciled).toHaveBeenCalledTimes(1);
+    expect(onPendingLaunchReconciled.mock.calls[0][0].sessionId).toBe('lazy-sess-ready');
+  });
+
   it('a genuine detection (no Launch placeholder) proposes a candidate with the transcript unresolved, rather than creating an agent to retry', () => {
     vi.useFakeTimers();
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-retry-test-'));

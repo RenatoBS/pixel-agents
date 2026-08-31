@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
  *
  * Command IDs come from each product's package.json / command palette:
  *   - anthropic.claude-code — sidebar, not editor.open / primaryEditor.open
- *   - openai.chatgpt        — sidebar, not newCodexPanel (that's an editor tab)
+ *   - openai.chatgpt        — editor tab in Cursor (secondary sidebar is Agent)
  *   - Cursor                — built-in composer pane (no installable extension)
  */
 interface CompanionSurface {
@@ -33,30 +33,44 @@ const COMPANION_SURFACES: Record<string, CompanionSurface> = {
   },
   codex: {
     extensionId: 'openai.chatgpt',
-    // Codex lives in the secondary/auxiliary sidebar when the IDE supports it
-    // (Cursor, VS Code ≥ 1.106). chatgpt.openSidebar picks the activity-bar
-    // container from vscode.version and swallows failures, so in Cursor it
-    // "succeeds" without showing anything. Target the real view ids instead.
+    // Kept for documentation / non-Cursor VS Code. Cursor uses tryRevealCodexUi
+    // so these are not consulted there.
     revealCommands: [
       'chatgpt.sidebarSecondaryView.focus',
       'workbench.view.extension.codexSecondaryViewContainer',
       'chatgpt.sidebarView.focus',
       'workbench.view.extension.codexViewContainer',
+      'chatgpt.openSidebar',
+      'chatgpt.newCodexPanel',
     ],
     newCommands: [],
   },
   cursor: {
-    revealCommands: ['composer.focusComposer', 'composer.openComposer', 'composer.openAsPane'],
-    newCommands: ['composer.createNew', 'composer.createComposer'],
+    revealCommands: [
+      'composer.focusComposer',
+      'composer.openComposer',
+      'composer.openAsPane',
+      'aichat.newchataction',
+      'workbench.action.chat.open',
+    ],
+    // A new Composer is a different conversation than the cursor-agent session
+    // Pixel Agents is tracking. Never create one as a stand-in.
+    newCommands: [],
   },
 };
 
 export type CompanionConversationMode = 'new' | 'focus';
 
-async function tryFirstCommand(commands: string[]): Promise<boolean> {
-  for (const command of commands) {
+type CompanionCommand = [string, ...unknown[]];
+
+function isCursorIde(): boolean {
+  return vscode.env.appName === 'Cursor';
+}
+
+async function tryFirstCommand(commands: CompanionCommand[]): Promise<boolean> {
+  for (const [command, ...args] of commands) {
     try {
-      await vscode.commands.executeCommand(command);
+      await vscode.commands.executeCommand(command, ...args);
       return true;
     } catch (err) {
       console.warn(`[Pixel Agents] Companion command failed (${command}):`, err);
@@ -65,20 +79,100 @@ async function tryFirstCommand(commands: string[]): Promise<boolean> {
   return false;
 }
 
-/** Codex in Cursor is hosted in the auxiliary bar. Open that bar first, then
- *  focus the Codex view — otherwise a lone .focus can succeed on a hidden
- *  container and look like a no-op. */
-async function tryRevealCodexSidebar(): Promise<boolean> {
+async function tryFirstNamedCommand(commands: string[]): Promise<boolean> {
+  return tryFirstCommand(commands.map((command) => [command]));
+}
+
+/** Run a companion command for one specific conversation, rather than merely
+ * revealing whichever conversation its UI happened to show last. */
+async function tryOpenExactConversation(providerId: string, sessionId: string): Promise<boolean> {
+  switch (providerId) {
+    case 'claude':
+      // Claude Code's editor command accepts the Claude session id as its
+      // first argument and reveals the existing tab when it is already open.
+      return tryFirstCommand([['claude-vscode.editor.open', sessionId]]);
+    case 'cursor': {
+      // cursor-agent session ids are not Composer ids. canvas.openAgentByConversationId
+      // still "succeeds" by opening a phantom background composer, which would
+      // skip the Agent pane and look like Open extension did nothing (or dump
+      // the user back to the CLI terminal). Only deep-link when this id is a
+      // real local composer.
+      let handle: unknown;
+      try {
+        handle = await vscode.commands.executeCommand(
+          'composer.getComposerHandleById',
+          sessionId,
+        );
+      } catch (err) {
+        console.warn('[Pixel Agents] Companion command failed (composer.getComposerHandleById):', err);
+        return false;
+      }
+      if (!handle) return false;
+      return tryFirstCommand([
+        ['canvas.openAgentByConversationId', sessionId],
+        ['composer.openComposer', sessionId],
+        ['composer.openComposerFromNotification', { composerId: sessionId }],
+        ['glass.openAgentById', sessionId],
+      ]);
+    }
+    case 'codex': {
+      // Codex's custom editor matches openai-codex://route/local/<conversationId>.
+      // Uri.parse is the portable form; Uri.file().with() is what the Codex
+      // extension itself uses when it opens a tab.
+      const parsed = vscode.Uri.parse(`openai-codex://route/local/${sessionId}`);
+      const fromFile = vscode.Uri.file(`/local/${sessionId}`).with({
+        scheme: 'openai-codex',
+        authority: 'route',
+      });
+      return tryFirstCommand([
+        [
+          'vscode.openWith',
+          parsed,
+          'chatgpt.conversationEditor',
+          { preview: false, preserveFocus: false },
+        ],
+        [
+          'vscode.openWith',
+          fromFile,
+          'chatgpt.conversationEditor',
+          { preview: false, preserveFocus: false },
+        ],
+        ['vscode.open', parsed],
+        ['vscode.open', fromFile],
+      ]);
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * Show the Codex extension UI. In Cursor the secondary/auxiliary sidebar is
+ * the Agent pane, and chatgpt.openSidebar swallows failures after targeting
+ * that missing Codex view — so a "successful" command shows nothing. Open the
+ * conversation editor tab instead.
+ */
+async function tryRevealCodexUi(): Promise<boolean> {
+  if (isCursorIde()) {
+    return tryFirstNamedCommand([
+      'chatgpt.newCodexPanel',
+      'chatgpt.openSidebar',
+      'chatgpt.sidebarView.focus',
+      'workbench.view.extension.codexViewContainer',
+    ]);
+  }
   try {
     await vscode.commands.executeCommand('workbench.action.focusAuxiliaryBar');
   } catch (err) {
     console.warn('[Pixel Agents] Could not focus auxiliary bar:', err);
   }
-  return tryFirstCommand([
+  return tryFirstNamedCommand([
     'chatgpt.sidebarSecondaryView.focus',
     'workbench.view.extension.codexSecondaryViewContainer',
     'chatgpt.sidebarView.focus',
     'workbench.view.extension.codexViewContainer',
+    'chatgpt.openSidebar',
+    'chatgpt.newCodexPanel',
   ]);
 }
 
@@ -87,6 +181,7 @@ async function tryRevealCodexSidebar(): Promise<boolean> {
 export async function tryOpenCompanionConversation(
   providerId: string,
   mode: CompanionConversationMode = 'new',
+  sessionId?: string,
 ): Promise<boolean> {
   const companion = COMPANION_SURFACES[providerId];
   if (!companion) return false;
@@ -103,13 +198,20 @@ export async function tryOpenCompanionConversation(
     }
   }
 
+  // Prefer the tracked conversation. If that command is missing or the CLI
+  // session is not a Composer/Codex editor tab, still reveal that product's
+  // UI — Open extension must not dump the user into the integrated terminal.
+  if (mode === 'focus' && sessionId && !sessionId.startsWith('pending-')) {
+    if (await tryOpenExactConversation(providerId, sessionId)) return true;
+  }
+
   const revealed =
     providerId === 'codex'
-      ? await tryRevealCodexSidebar()
-      : await tryFirstCommand(companion.revealCommands);
+      ? await tryRevealCodexUi()
+      : await tryFirstNamedCommand(companion.revealCommands);
   if (mode !== 'new' || companion.newCommands.length === 0) {
     return revealed;
   }
-  const created = await tryFirstCommand(companion.newCommands);
+  const created = await tryFirstNamedCommand(companion.newCommands);
   return revealed || created;
 }
