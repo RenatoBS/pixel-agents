@@ -37,18 +37,18 @@ describe('tryOpenCompanionConversation', () => {
   });
 
   it('opens the exact Claude conversation instead of revealing a generic UI', async () => {
-    await expect(
-      tryOpenCompanionConversation('claude', 'focus', 'session-123'),
-    ).resolves.toBe(true);
+    await expect(tryOpenCompanionConversation('claude', 'focus', 'session-123')).resolves.toBe(
+      true,
+    );
 
     expect(executeCommand).toHaveBeenCalledTimes(1);
     expect(executeCommand).toHaveBeenCalledWith('claude-vscode.editor.open', 'session-123');
   });
 
   it('reveals the Cursor Agent pane for a cursor-agent session id', async () => {
-    await expect(
-      tryOpenCompanionConversation('cursor', 'focus', 'session-123'),
-    ).resolves.toBe(true);
+    await expect(tryOpenCompanionConversation('cursor', 'focus', 'session-123')).resolves.toBe(
+      true,
+    );
 
     expect(executeCommand).toHaveBeenCalledWith('composer.getComposerHandleById', 'session-123');
     expect(executeCommand).toHaveBeenCalledWith('composer.focusComposer');
@@ -63,18 +63,16 @@ describe('tryOpenCompanionConversation', () => {
       if (command === 'composer.getComposerHandleById') return { composerId: 'session-123' };
     });
 
-    await expect(
-      tryOpenCompanionConversation('cursor', 'focus', 'session-123'),
-    ).resolves.toBe(true);
+    await expect(tryOpenCompanionConversation('cursor', 'focus', 'session-123')).resolves.toBe(
+      true,
+    );
 
     expect(executeCommand).toHaveBeenCalledWith('canvas.openAgentByConversationId', 'session-123');
     expect(executeCommand).not.toHaveBeenCalledWith('composer.focusComposer');
   });
 
   it('opens the exact Codex conversation custom editor', async () => {
-    await expect(
-      tryOpenCompanionConversation('codex', 'focus', 'session-123'),
-    ).resolves.toBe(true);
+    await expect(tryOpenCompanionConversation('codex', 'focus', 'session-123')).resolves.toBe(true);
 
     expect(uriParse).toHaveBeenCalledWith('openai-codex://route/local/session-123');
     expect(executeCommand).toHaveBeenCalledWith(
@@ -89,7 +87,18 @@ describe('tryOpenCompanionConversation', () => {
     );
   });
 
-  it('opens a Codex editor tab in Cursor when the exact conversation cannot be opened', async () => {
+  it('does not open a generic Codex UI while the launched session id is pending', async () => {
+    vscodeEnv.appName = 'Cursor';
+
+    await expect(
+      tryOpenCompanionConversation('codex', 'focus', 'pending-codex-session'),
+    ).resolves.toBe(false);
+
+    expect(executeCommand).not.toHaveBeenCalled();
+    expect(getExtension).not.toHaveBeenCalled();
+  });
+
+  it('does not open a generic Codex panel in Cursor when the exact conversation cannot be opened', async () => {
     vscodeEnv.appName = 'Cursor';
     executeCommand.mockImplementation(async (command: string) => {
       if (command === 'vscode.openWith' || command === 'vscode.open') {
@@ -97,29 +106,27 @@ describe('tryOpenCompanionConversation', () => {
       }
     });
 
-    await expect(
-      tryOpenCompanionConversation('codex', 'focus', 'session-123'),
-    ).resolves.toBe(true);
+    await expect(tryOpenCompanionConversation('codex', 'focus', 'session-123')).resolves.toBe(
+      false,
+    );
 
-    expect(executeCommand.mock.calls.map((call) => call[0])).toContain('chatgpt.newCodexPanel');
+    expect(executeCommand.mock.calls.map((call) => call[0])).not.toContain('chatgpt.newCodexPanel');
     expect(executeCommand).not.toHaveBeenCalledWith('workbench.action.focusAuxiliaryBar');
   });
 
-  it('reveals the Codex sidebar in VS Code when the exact conversation cannot be opened', async () => {
+  it('does not reveal an unrelated Codex sidebar when the exact conversation cannot be opened', async () => {
     executeCommand.mockImplementation(async (command: string) => {
       if (command === 'vscode.openWith' || command === 'vscode.open') {
         throw new Error('no custom editor');
       }
     });
 
-    await expect(
-      tryOpenCompanionConversation('codex', 'focus', 'session-123'),
-    ).resolves.toBe(true);
-
-    expect(executeCommand).toHaveBeenCalledWith('workbench.action.focusAuxiliaryBar');
-    expect(executeCommand.mock.calls.map((call) => call[0])).toContain(
-      'chatgpt.sidebarSecondaryView.focus',
+    await expect(tryOpenCompanionConversation('codex', 'focus', 'session-123')).resolves.toBe(
+      false,
     );
+
+    expect(executeCommand).not.toHaveBeenCalledWith('workbench.action.focusAuxiliaryBar');
+    expect(executeCommand.mock.calls.map((call) => call[0])).not.toContain('chatgpt.newCodexPanel');
   });
 
   it('does not open a generic Cursor composer when launching without a session id', async () => {

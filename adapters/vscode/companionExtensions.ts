@@ -99,12 +99,12 @@ async function tryOpenExactConversation(providerId: string, sessionId: string): 
       // real local composer.
       let handle: unknown;
       try {
-        handle = await vscode.commands.executeCommand(
-          'composer.getComposerHandleById',
-          sessionId,
-        );
+        handle = await vscode.commands.executeCommand('composer.getComposerHandleById', sessionId);
       } catch (err) {
-        console.warn('[Pixel Agents] Companion command failed (composer.getComposerHandleById):', err);
+        console.warn(
+          '[Pixel Agents] Companion command failed (composer.getComposerHandleById):',
+          err,
+        );
         return false;
       }
       if (!handle) return false;
@@ -185,6 +185,13 @@ export async function tryOpenCompanionConversation(
 ): Promise<boolean> {
   const companion = COMPANION_SURFACES[providerId];
   if (!companion) return false;
+  // A pending id belongs to the CLI process Pixel Agents just launched, but it
+  // cannot identify that conversation yet. Revealing a generic Codex/Cursor UI
+  // here can create or select a different conversation; its first response is
+  // then correctly discovered as a second session. Keep the user in the tracked
+  // terminal until SessionStart resolves the real id, after which focus mode can
+  // open the exact companion conversation.
+  if (mode === 'focus' && sessionId?.startsWith('pending-')) return false;
   if (companion.extensionId) {
     const ext = vscode.extensions.getExtension(companion.extensionId);
     if (!ext) return false;
@@ -198,11 +205,13 @@ export async function tryOpenCompanionConversation(
     }
   }
 
-  // Prefer the tracked conversation. If that command is missing or the CLI
-  // session is not a Composer/Codex editor tab, still reveal that product's
-  // UI — Open extension must not dump the user into the integrated terminal.
-  if (mode === 'focus' && sessionId && !sessionId.startsWith('pending-')) {
+  // A tracked Codex Agent must open its exact conversation or stay in its
+  // terminal. Falling through to a generic Codex UI can create/select an
+  // unrelated conversation whose first reply is then discovered as a second
+  // Agent. Other providers retain their existing reveal fallback behavior.
+  if (mode === 'focus' && sessionId) {
     if (await tryOpenExactConversation(providerId, sessionId)) return true;
+    if (providerId === 'codex') return false;
   }
 
   const revealed =

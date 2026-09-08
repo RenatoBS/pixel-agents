@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { HOOK_SCRIPTS_DIR } from '../../../constants.js';
+import { CLAUDE_HOOK_SCRIPT_NAME } from '../claude/constants.js';
 import { CODEX_HOOK_EVENTS, CODEX_HOOK_SCRIPT_NAME } from './constants.js';
 
 /** Marker string used to identify Pixel Agents hook entries in Codex's hooks config. */
@@ -64,6 +65,19 @@ function isOurHookEntry(entry: CodexHookEntry): boolean {
   return entry.hooks?.some((h) => h.command.includes(HOOK_SCRIPT_MARKER)) ?? false;
 }
 
+/** Older multi-provider builds installed the Claude hook script into Codex's
+ * dedicated hooks.json. That script posts to /api/hooks/claude, so leaving it
+ * behind misclassifies every Codex session and can create a duplicate Agent
+ * beside a pending Codex launch. Codex's config cannot contain genuine Claude
+ * hooks, so these entries are safe to migrate/remove here. */
+function isLegacyClaudeHookEntry(entry: CodexHookEntry): boolean {
+  return entry.hooks?.some((h) => h.command.includes(CLAUDE_HOOK_SCRIPT_NAME)) ?? false;
+}
+
+function isPixelAgentsHookEntry(entry: CodexHookEntry): boolean {
+  return isOurHookEntry(entry) || isLegacyClaudeHookEntry(entry);
+}
+
 function makeHookCommand(): string {
   return `node "${getHookScriptPath()}"`;
 }
@@ -98,7 +112,7 @@ export function installHooks(): void {
   for (const event of CODEX_HOOK_EVENTS) {
     if (!Array.isArray(cfg.hooks[event])) cfg.hooks[event] = [];
     const entries = cfg.hooks[event];
-    const filtered = entries.filter((e) => !isOurHookEntry(e));
+    const filtered = entries.filter((e) => !isPixelAgentsHookEntry(e));
     filtered.push(makeHookEntry());
     if (JSON.stringify(filtered) !== JSON.stringify(entries)) {
       cfg.hooks[event] = filtered;
@@ -120,7 +134,7 @@ export function uninstallHooks(): void {
   for (const event of Object.keys(cfg.hooks)) {
     const entries = cfg.hooks[event];
     if (!Array.isArray(entries)) continue;
-    const filtered = entries.filter((e) => !isOurHookEntry(e));
+    const filtered = entries.filter((e) => !isPixelAgentsHookEntry(e));
     if (filtered.length !== entries.length) {
       cfg.hooks[event] = filtered;
       changed = true;

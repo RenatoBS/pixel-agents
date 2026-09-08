@@ -36,7 +36,11 @@ import {
 } from '../../server/src/assetLoader.js';
 import { loadAllCharacters, loadAllFurniture, loadAllPets } from '../../server/src/assetReload.js';
 import { readConfig, writeConfig } from '../../server/src/configPersistence.js';
-import { DEFAULT_MAX_CONTEXT_TOKENS, HUE_SHIFT_MAX_DEG, PALETTE_COUNT } from '../../server/src/constants.js';
+import {
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  HUE_SHIFT_MAX_DEG,
+  PALETTE_COUNT,
+} from '../../server/src/constants.js';
 import { setFolderNameResolver, setTerminalAdapter } from '../../server/src/fileWatcher.js';
 import type { LayoutWatcher } from '../../server/src/layoutPersistence.js';
 import {
@@ -250,25 +254,16 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.initServer();
   }
 
-  /** Open this agent's native conversation UI. Cursor/Codex may still have a
-   *  pending-* session id; reveal the companion UI anyway so Open extension
-   *  never dumps the user into the CLI terminal. */
+  /** Open this agent's exact native conversation UI once its session id is known. */
   private async revealAgentConversation(
     agent: AgentState,
     fallbackToTerminal: boolean,
   ): Promise<boolean> {
     const providerId =
-      agent.providerId ??
-      inferProviderIdFromTranscriptPath(agent.jsonlFile) ??
-      DEFAULT_PROVIDER_ID;
+      agent.providerId ?? inferProviderIdFromTranscriptPath(agent.jsonlFile) ?? DEFAULT_PROVIDER_ID;
     if (!agent.providerId) {
       agent.providerId = providerId;
       this.store.persist();
-    }
-    if (agent.sessionId.startsWith('pending-')) {
-      const opened = await tryOpenCompanionConversation(providerId, 'new');
-      if (!opened && fallbackToTerminal) this.showAgentTerminal(agent);
-      return opened;
     }
     const opened = await tryOpenCompanionConversation(providerId, 'focus', agent.sessionId);
     if (!opened && fallbackToTerminal) this.showAgentTerminal(agent);
@@ -349,7 +344,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    */
   private createResumedTerminal(agent: AgentState): vscode.Terminal | undefined {
     if (agent.sessionId.startsWith('pending-')) return undefined;
-    const provider = bundledProviders.get(agent.providerId ?? DEFAULT_PROVIDER_ID) ?? claudeProvider;
+    const provider =
+      bundledProviders.get(agent.providerId ?? DEFAULT_PROVIDER_ID) ?? claudeProvider;
     const cwd =
       agent.workingDirectory ??
       vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
@@ -504,14 +500,13 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             launched.push(agent);
           }
         }
-        // Claude already has its session id at spawn. Cursor/Codex still have a
-        // pending-* placeholder; reveal the companion UI anyway (Composer /
-        // Codex panel) rather than the CLI terminal.
+        // Claude already has its session id at spawn, so its exact companion
+        // conversation can open immediately. Cursor/Codex keep the user in the
+        // tracked terminal until SessionStart resolves their pending id; opening
+        // a generic companion UI would create/select a separate session.
         for (const agent of launched) {
           const opened = await this.revealAgentConversation(agent, false);
-          if (!opened && !agent.sessionId.startsWith('pending-')) {
-            this.showAgentTerminal(agent);
-          }
+          if (!opened) this.showAgentTerminal(agent);
         }
       } else if (message.type === 'focusAgent') {
         const agent = this.store.get(message.id);
